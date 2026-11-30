@@ -3,12 +3,33 @@
 # Native (non-container) install script for OxiCloud
 # https://github.com/AtalayaLabs/OxiCloud
 #
-# Version:          1.28
+# Version:          1.29
 # Lizenz:           MIT
 # Erstellt am:      2026-07-13 15:59 UTC
-# Zuletzt geändert: 2026-11-30 UTC (neuer Ablauf, install.conf, Fortschrittsanzeige)
+# Zuletzt geändert: 2026-11-30 UTC (Reverse Proxy auf anderem Rechner, Port-Schutz)
 #
 # Changelog:
+#   1.29 - Reverse Proxy (z. B. Nginx Proxy Manager auf einem anderen Rechner):
+#          1) Neue Einstellung REVERSE_PROXY_IPS: setzt OXICLOUD_TRUST_PROXY_CIDR
+#             (echte Client-IPs für Rate-Limits/Konto-Sperren/Logs) und
+#             beschränkt mit RESTRICT_PORT_TO_PROXY=true (Standard) den
+#             OxiCloud-Port per eigener nftables-Tabelle auf den Proxy. Die
+#             Tabelle betrifft nur diesen Port und wird über die Unit
+#             oxicloud-port-guard.service bei jedem Start vor OxiCloud geladen.
+#          2) Erreichbarkeit wird anhand der WIRKSAMEN .env-Werte geprüft. Bisher
+#             gab es nur bei ENV_OVERRIDE_SERVER_HOST=0.0.0.0 einen Hinweis -
+#             der Standard der example.env ist aber 0.0.0.0, d. h. der Port war
+#             ohne jede Warnung im ganzen Netz offen. Neue Warnungen: Port offen
+#             ohne Proxy-Beschränkung, OXICLOUD_BASE_URL fehlt (Login über die
+#             Domain schlägt fehl) oder ist http:// hinter dem Proxy, Proxy auf
+#             anderem Rechner bei OxiCloud nur auf 127.0.0.1. Die Warnungen
+#             stehen auch in der Zusammenfassung.
+#          3) BUGFIX Health-Check: wurde bei jedem ENV_OVERRIDE_SERVER_HOST
+#             außer 0.0.0.0/:: übersprungen, auch bei 127.0.0.1. Jetzt wird
+#             immer geprüft, und zwar auf der Adresse, auf der OxiCloud lauscht
+#             (0.0.0.0 -> 127.0.0.1, :: -> [::1], feste IP -> diese IP).
+#          4) OXICLOUD_PORT wird jetzt als OXICLOUD_SERVER_PORT in die .env
+#             geschrieben (bisher wirkte eine Änderung nur auf den Health-Check).
 #   1.28 - Neuer Ablauf, Konfigurationsdatei, ruhigere Läufe, Fortschritt:
 #          1) NEUER ABLAUF: Gebaut wird jetzt, während der alte Dienst
 #             unverändert weiterläuft. Erst danach: Dienst stoppen -> DB-Backup
@@ -378,7 +399,7 @@ set -euo pipefail
 
 # Script-Version (siehe Header-Kommentar oben). Steht bewusst NICHT im
 # Konfigurationsblock, damit install.conf sie nie überschreibt.
-SCRIPT_VERSION="1.28"
+SCRIPT_VERSION="1.29"
 
 ### ---- Configuration (adjust as needed) ------------------------------------
 # Ab 1.28 werden diese Werte beim ersten Lauf nach /etc/oxicloud/install.conf
@@ -430,8 +451,29 @@ ENV_TEMPLATE_DIR="/etc/oxicloud"
 
 # .env-Werte gezielt überschreiben (optional). Leer lassen ("") = den Wert
 # aus example.env unverändert übernehmen.
+#   ENV_OVERRIDE_SERVER_HOST: Adresse, auf der OxiCloud lauscht.
+#     "0.0.0.0"   = alle Schnittstellen - nötig, wenn der Reverse Proxy auf
+#                   einem ANDEREN Rechner läuft (z. B. Nginx Proxy Manager).
+#     "127.0.0.1" = nur lokal - wenn der Proxy auf derselben Maschine läuft.
+#   ENV_OVERRIDE_BASE_URL: öffentliche Adresse, wie sie im Browser steht,
+#     z. B. "https://cloud.example.com". Hinter einem Proxy PFLICHT - sonst
+#     schlägt die Anmeldung über die Domain fehl.
 ENV_OVERRIDE_SERVER_HOST=""
 ENV_OVERRIDE_BASE_URL=""
+
+# Reverse Proxy (neu in 1.29): IP-Adresse(n) des Proxys, durch Leerzeichen
+# getrennt, auch als Netz (z. B. "192.168.1.20" oder "192.168.1.20 fd00::20"
+# oder "10.0.0.0/24"). Wirkung:
+#   - OXICLOUD_TRUST_PROXY_CIDR wird gesetzt: OxiCloud übernimmt die echte
+#     Client-IP (X-Forwarded-For) nur von diesen Adressen. Ohne das gelten
+#     Rate-Limits und Konto-Sperren für alle Benutzer gemeinsam (alle kommen
+#     scheinbar vom Proxy), und im Log stehen keine echten Client-IPs.
+#   - Mit RESTRICT_PORT_TO_PROXY=true ist der OxiCloud-Port im Netz NUR für
+#     diese Adressen erreichbar (eigene nftables-Tabelle, betrifft nur diesen
+#     Port - SSH usw. bleiben unberührt).
+# Leer = kein Proxy (nichts davon wird eingerichtet).
+REVERSE_PROXY_IPS=""
+RESTRICT_PORT_TO_PROXY=true
 
 # OxiCloud-Version festnageln (optional). Leer lassen ("") = immer der
 # neueste Stand des main-Branches. "latest" = neuestes GitHub-Release.
@@ -642,6 +684,33 @@ else
   CONF_STATE="nicht vorhanden (Werte aus dem Script)"
 fi
 [[ "${CLI_DRY_RUN}" == "true" ]] && DRY_RUN=true
+
+# ---- REVERSE_PROXY_IPS prüfen (1.29) - vor jeder Änderung am System --------
+# Nur klare IPv4/IPv6-Adressen bzw. -Netze, weil die Werte in Firewall-Regeln
+# und in die .env wandern.
+PROXY_V4=""; PROXY_V6=""; PROXY_CIDRS_CSV=""
+for proxy_ip in ${REVERSE_PROXY_IPS}; do
+  if [[ "${proxy_ip}" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(/([0-9]|[12][0-9]|3[0-2]))?$ ]] \
+     && (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255 )); then
+    PROXY_V4="${PROXY_V4:+${PROXY_V4} }${proxy_ip}"
+    [[ "${proxy_ip}" == */* ]] || proxy_ip="${proxy_ip}/32"
+  elif [[ "${proxy_ip}" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(/([0-9]{1,2}|1[01][0-9]|12[0-8]))?$ ]]; then
+    PROXY_V6="${PROXY_V6:+${PROXY_V6} }${proxy_ip}"
+    [[ "${proxy_ip}" == */* ]] || proxy_ip="${proxy_ip}/128"
+  else
+    echo "FEHLER: REVERSE_PROXY_IPS enthält '${proxy_ip}' - erwartet IPv4/IPv6-Adressen oder -Netze, durch Leerzeichen getrennt." >&2
+    exit 2
+  fi
+  PROXY_CIDRS_CSV="${PROXY_CIDRS_CSV:+${PROXY_CIDRS_CSV},}${proxy_ip}"
+done
+# Wahr, wenn der Proxy auf derselben Maschine läuft (nur Loopback-Adressen).
+proxy_ips_are_local() {
+  local ip
+  for ip in ${REVERSE_PROXY_IPS}; do
+    [[ "${ip}" == 127.* || "${ip}" == "::1" || "${ip}" == "::1/128" ]] || return 1
+  done
+  return 0
+}
 
 # ---- Abgeleitete Werte (nicht konfigurierbar) ------------------------------
 RELEASES_DIR="${OXICLOUD_HOME}/releases"
@@ -1807,46 +1876,157 @@ else
   echo "    Plugins deaktiviert (Standard) - OXICLOUD_ENABLE_PLUGINS unverändert gelassen"
 fi
 
+# Wirksamer Wert einer Variable in einer .env (letzte aktive Zeile gewinnt,
+# wie bei systemd), ohne umschließende Anführungszeichen. Leer = nicht gesetzt.
+env_get() {
+  [[ -f "$2" ]] || return 0
+  awk -v k="$1" '
+    { line = $0; sub(/\r$/, "", line); sub(/^[ \t]*(export[ \t]+)?/, "", line)
+      if (index(line, k "=") == 1) v = substr(line, length(k) + 2) }
+    END { if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2); print v }
+  ' "$2"
+}
+
+# 1.29: Port kommt aus OXICLOUD_PORT (install.conf) - bisher wurde er nie in
+# die .env geschrieben, eine Änderung wirkte also nur auf den Health-Check.
+set_env_var "OXICLOUD_SERVER_PORT" "${OXICLOUD_PORT}" "${CONFIG_DIR}/.env"
+
 if [[ -n "${ENV_OVERRIDE_SERVER_HOST}" ]]; then
   set_env_var "OXICLOUD_SERVER_HOST" "${ENV_OVERRIDE_SERVER_HOST}" "${CONFIG_DIR}/.env"
   echo "    OXICLOUD_SERVER_HOST gesetzt auf: ${ENV_OVERRIDE_SERVER_HOST}"
-
-  if [[ "${ENV_OVERRIDE_SERVER_HOST}" == "0.0.0.0" || "${ENV_OVERRIDE_SERVER_HOST}" == "::" ]]; then
-    echo "    HINWEIS: Dienst lauscht auf allen Interfaces (${ENV_OVERRIDE_SERVER_HOST}:${OXICLOUD_PORT})."
-    if command -v ufw &>/dev/null; then
-      # Fix (1.18/8): Vorher wurde direkt gegen "^PORT... ALLOW" gegrept,
-      # ohne vorher zu prüfen, ob ufw überhaupt AKTIV ist. Bei inaktivem ufw
-      # matcht das Grep natürlich nicht -> es wurde fälschlich vor einem
-      # "nicht freigegebenen Port" gewarnt, obwohl inaktives ufw gar nichts
-      # blockiert (Port ist dann sowieso offen).
-      if ufw status | grep -q "Status: active"; then
-        if ! ufw status | grep -qE "^${OXICLOUD_PORT}(/tcp)?[[:space:]]+ALLOW"; then
-          echo "    ACHTUNG: ufw ist AKTIV, aber Port ${OXICLOUD_PORT}/tcp scheint dort nicht"
-          echo "    freigegeben zu sein. Ohne separate Freigabe sollte der Port also NICHT von"
-          echo "    außen erreichbar sein - falls du das aber (z.B. übers LAN) doch willst:"
-          echo "    'ufw allow ${OXICLOUD_PORT}/tcp'."
-        fi
-      else
-        echo "    Hinweis: ufw ist installiert, aber INAKTIV - es blockiert aktuell nichts."
-        echo "    Bitte manuell sicherstellen (z.B. über nftables/iptables, Cloud-Security-Group"
-        echo "    oder durch Aktivieren von ufw), dass Port ${OXICLOUD_PORT}/tcp nicht"
-        echo "    versehentlich offen ins Internet zeigt."
-      fi
-    else
-      echo "    Konnte 'ufw' nicht finden, um die Firewall-Regeln zu prüfen. Bitte manuell"
-      echo "    sicherstellen (z.B. über nftables/iptables oder Cloud-Security-Group), dass"
-      echo "    Port ${OXICLOUD_PORT}/tcp nicht versehentlich offen ins Internet zeigt."
-    fi
-  fi
-else
-  echo "    OXICLOUD_SERVER_HOST unverändert gelassen (Standardwert aus example.env)"
 fi
-
 if [[ -n "${ENV_OVERRIDE_BASE_URL}" ]]; then
   set_env_var "OXICLOUD_BASE_URL" "${ENV_OVERRIDE_BASE_URL}" "${CONFIG_DIR}/.env"
   echo "    OXICLOUD_BASE_URL gesetzt auf: ${ENV_OVERRIDE_BASE_URL}"
-else
-  echo "    OXICLOUD_BASE_URL unverändert gelassen (Standardwert aus example.env)"
+fi
+# 1.29: Reverse Proxy - echte Client-IPs nur von dessen Adresse(n) annehmen.
+if [[ -n "${REVERSE_PROXY_IPS}" ]]; then
+  set_env_var "OXICLOUD_TRUST_PROXY_CIDR" "${PROXY_CIDRS_CSV}" "${CONFIG_DIR}/.env"
+  echo "    OXICLOUD_TRUST_PROXY_CIDR gesetzt auf: ${PROXY_CIDRS_CSV}"
+fi
+
+# ---- Erreichbarkeit prüfen (1.29: anhand der WIRKSAMEN .env-Werte) ---------
+# Bisher wurde nur ein per ENV_OVERRIDE_SERVER_HOST gesetzter Wert geprüft.
+# Der Standard der example.env ist aber 0.0.0.0 (alle Schnittstellen) - genau
+# der Fall blieb ohne Hinweis.
+EFF_HOST="$(env_get OXICLOUD_SERVER_HOST "${CONFIG_DIR}/.env")"
+EFF_BASE_URL="$(env_get OXICLOUD_BASE_URL "${CONFIG_DIR}/.env")"
+EFF_TRUST_CIDR="$(env_get OXICLOUD_TRUST_PROXY_CIDR "${CONFIG_DIR}/.env")"
+EFF_HOST_PLAIN="${EFF_HOST#[}"; EFF_HOST_PLAIN="${EFF_HOST_PLAIN%]}"
+case "${EFF_HOST_PLAIN}" in
+  ""|127.*|localhost|::1) LISTEN_SCOPE="local" ;;   # OxiCloud-Standard ohne Wert: 127.0.0.1
+  0.0.0.0|::)             LISTEN_SCOPE="all" ;;
+  *)                      LISTEN_SCOPE="ip" ;;
+esac
+case "${LISTEN_SCOPE}" in
+  local) echo "    OxiCloud lauscht nur lokal (${EFF_HOST_PLAIN:-127.0.0.1}:${OXICLOUD_PORT})." ;;
+  all)   echo "    OxiCloud lauscht auf allen Netzwerkschnittstellen (${EFF_HOST_PLAIN}:${OXICLOUD_PORT})." ;;
+  ip)    echo "    OxiCloud lauscht auf ${EFF_HOST_PLAIN}:${OXICLOUD_PORT}." ;;
+esac
+
+NET_WARNINGS=()
+if [[ "${LISTEN_SCOPE}" == "local" && -n "${REVERSE_PROXY_IPS}" ]] && ! proxy_ips_are_local; then
+  NET_WARNINGS+=("OxiCloud lauscht nur auf ${EFF_HOST_PLAIN:-127.0.0.1}, der Reverse Proxy (${REVERSE_PROXY_IPS}) läuft aber auf einem anderen Rechner und erreicht den Dienst so nicht. ENV_OVERRIDE_SERVER_HOST=\"0.0.0.0\" setzen (Zugriff begrenzt dann der Port-Schutz).")
+fi
+if [[ "${LISTEN_SCOPE}" != "local" && -z "${REVERSE_PROXY_IPS}" ]]; then
+  NET_WARNINGS+=("Port ${OXICLOUD_PORT} ist im Netz für JEDEN erreichbar (unverschlüsselt, an einem Reverse Proxy vorbei). Mit REVERSE_PROXY_IPS in ${INSTALL_CONF} wird er auf den Proxy beschränkt.")
+fi
+if [[ -z "${EFF_BASE_URL}" && ( "${LISTEN_SCOPE}" != "local" || -n "${REVERSE_PROXY_IPS}" ) ]]; then
+  NET_WARNINGS+=("OXICLOUD_BASE_URL ist nicht gesetzt - die Anmeldung über eine Domain schlägt dann fehl, Freigabe-Links zeigen auf http://${EFF_HOST_PLAIN:-127.0.0.1}:${OXICLOUD_PORT}. ENV_OVERRIDE_BASE_URL=\"https://deine.domain\" in ${INSTALL_CONF} setzen.")
+elif [[ -n "${REVERSE_PROXY_IPS}" && "${EFF_BASE_URL}" == http://* ]]; then
+  NET_WARNINGS+=("OXICLOUD_BASE_URL beginnt mit http:// - hinter einem HTTPS-Proxy sind die Login-Cookies dann nicht 'Secure'. Die öffentliche https://-Adresse eintragen.")
+fi
+if [[ -z "${REVERSE_PROXY_IPS}" && -z "${EFF_TRUST_CIDR}" && -n "${EFF_BASE_URL}" && "${EFF_BASE_URL}" == https://* && "${LISTEN_SCOPE}" != "local" ]]; then
+  NET_WARNINGS+=("Läuft OxiCloud hinter einem Reverse Proxy, dessen IP in REVERSE_PROXY_IPS eintragen - sonst sieht OxiCloud alle Zugriffe als vom Proxy kommend (gemeinsame Rate-Limits/Sperren für alle Benutzer).")
+fi
+for w in "${NET_WARNINGS[@]}"; do
+  echo "    WARNUNG: ${w}" | fold -s -w 96 | sed '2,$s/^/             /'
+done
+
+# ---- Port-Schutz: nur der Reverse Proxy darf auf den OxiCloud-Port (1.29) ---
+# Eigene nftables-Tabelle, die AUSSCHLIESSLICH den OxiCloud-Port betrifft
+# (SSH und alles andere bleiben unberührt; vorhandene Firewall-Regeln anderer
+# Tabellen gelten weiter). Erlaubt: lokale Zugriffe (lo) und die Adressen aus
+# REVERSE_PROXY_IPS. Geladen über eine eigene systemd-Unit, damit der Schutz
+# auch nach einem Neustart vor OxiCloud aktiv ist.
+PORT_GUARD_FILE="${CONFIG_DIR}/port-guard.nft"
+PORT_GUARD_UNIT="/etc/systemd/system/oxicloud-port-guard.service"
+PORT_GUARD_STATE="aus"
+if [[ -n "${REVERSE_PROXY_IPS}" && "${RESTRICT_PORT_TO_PROXY}" == "true" && "${LISTEN_SCOPE}" != "local" ]]; then
+  if ! command -v nft &>/dev/null; then
+    if [[ "${DRY_RUN}" == "true" ]]; then
+      echo "    [DRY_RUN] würde Paket nftables installieren."
+    else
+      echo "    Installiere nftables für den Port-Schutz..."
+      apt-get install -y -qq nftables || { apt-get update -qq && apt-get install -y -qq nftables; }
+    fi
+  fi
+  GUARD_NEW="$(mktemp)"
+  {
+    echo "# Von install-oxicloud.sh verwaltet - Änderungen über REVERSE_PROXY_IPS in ${INSTALL_CONF}."
+    echo "# Port ${OXICLOUD_PORT}/tcp nur für: lokal + ${REVERSE_PROXY_IPS}"
+    echo "add table inet oxicloud_guard"
+    echo "delete table inet oxicloud_guard"
+    echo "table inet oxicloud_guard {"
+    echo "  chain input {"
+    echo "    type filter hook input priority filter; policy accept;"
+    echo "    tcp dport ${OXICLOUD_PORT} iifname \"lo\" accept"
+    [[ -n "${PROXY_V4}" ]] && echo "    tcp dport ${OXICLOUD_PORT} ip saddr { ${PROXY_V4// /, } } accept"
+    [[ -n "${PROXY_V6}" ]] && echo "    tcp dport ${OXICLOUD_PORT} ip6 saddr { ${PROXY_V6// /, } } accept"
+    echo "    tcp dport ${OXICLOUD_PORT} counter drop"
+    echo "  }"
+    echo "}"
+  } > "${GUARD_NEW}"
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "    [DRY_RUN] würde Port-Schutz einrichten (Port ${OXICLOUD_PORT} nur für ${REVERSE_PROXY_IPS}):"
+    sed 's/^/      /' "${GUARD_NEW}"
+    PORT_GUARD_STATE="[DRY_RUN]"
+  elif ! nft -c -f "${GUARD_NEW}" 2>/tmp/oxicloud-nft.err; then
+    echo "    WARNUNG: Port-Schutz konnte nicht geprüft/geladen werden ($(head -1 /tmp/oxicloud-nft.err))." >&2
+    echo "    Port ${OXICLOUD_PORT} bleibt ungeschützt - bitte selbst per Firewall auf den Proxy beschränken." >&2
+    PORT_GUARD_STATE="FEHLER"
+  else
+    if ! cmp -s "${GUARD_NEW}" "${PORT_GUARD_FILE}"; then
+      install -m 640 "${GUARD_NEW}" "${PORT_GUARD_FILE}"
+      echo "    Port-Schutz aktualisiert: Port ${OXICLOUD_PORT} nur für ${REVERSE_PROXY_IPS} (und lokal)."
+    fi
+    cat > "${PORT_GUARD_UNIT}.new" <<EOF
+[Unit]
+Description=OxiCloud: Port ${OXICLOUD_PORT} nur für den Reverse Proxy (nftables)
+Before=oxicloud.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$(command -v nft) -f ${PORT_GUARD_FILE}
+ExecStop=$(command -v nft) delete table inet oxicloud_guard
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    if ! cmp -s "${PORT_GUARD_UNIT}.new" "${PORT_GUARD_UNIT}"; then
+      mv "${PORT_GUARD_UNIT}.new" "${PORT_GUARD_UNIT}"
+      systemctl daemon-reload
+    else
+      rm -f "${PORT_GUARD_UNIT}.new"
+    fi
+    systemctl enable -q oxicloud-port-guard.service
+    systemctl restart oxicloud-port-guard.service   # lädt die Regeln (neu)
+    PORT_GUARD_STATE="aktiv (Port ${OXICLOUD_PORT} nur für ${REVERSE_PROXY_IPS})"
+  fi
+  rm -f "${GUARD_NEW}" /tmp/oxicloud-nft.err
+elif [[ -f "${PORT_GUARD_UNIT}" ]]; then
+  # Proxy-Beschränkung wurde abgeschaltet -> Regeln entfernen.
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "    [DRY_RUN] würde den Port-Schutz entfernen."
+  else
+    systemctl disable -q --now oxicloud-port-guard.service 2>/dev/null || true
+    nft delete table inet oxicloud_guard 2>/dev/null || true
+    rm -f "${PORT_GUARD_UNIT}" "${PORT_GUARD_FILE}"
+    systemctl daemon-reload
+    echo "    Port-Schutz entfernt (REVERSE_PROXY_IPS leer bzw. RESTRICT_PORT_TO_PROXY=false)."
+  fi
 fi
 
 if [[ "${DRY_RUN}" != "true" ]]; then
@@ -2209,11 +2389,15 @@ UNIT_NEW_SAVED="${UNIT_NEW}"   # wird nach der Prüfung gelöscht
 ###############################################################################
 step "Prüfung"
 ###############################################################################
-HEALTH_CHECK_HOST="127.0.0.1"
-SKIP_HEALTH_CHECK=0
-if [[ -n "${ENV_OVERRIDE_SERVER_HOST}" && "${ENV_OVERRIDE_SERVER_HOST}" != "0.0.0.0" && "${ENV_OVERRIDE_SERVER_HOST}" != "::" ]]; then
-  SKIP_HEALTH_CHECK=1
-fi
+# Fix (1.29): Geprüft wird die Adresse, auf der OxiCloud laut .env wirklich
+# lauscht. Bisher wurde der Check bei jedem ENV_OVERRIDE_SERVER_HOST außer
+# 0.0.0.0/:: übersprungen - auch bei 127.0.0.1, obwohl genau dort geprüft wird.
+case "${EFF_HOST_PLAIN:-}" in
+  ""|0.0.0.0|localhost) HEALTH_CHECK_HOST="127.0.0.1" ;;
+  ::|::1)               HEALTH_CHECK_HOST="[::1]" ;;
+  *:*)                  HEALTH_CHECK_HOST="[${EFF_HOST_PLAIN}]" ;;
+  *)                    HEALTH_CHECK_HOST="${EFF_HOST_PLAIN}" ;;
+esac
 check_health() {
   local code expected
   code="$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://${HEALTH_CHECK_HOST}:${OXICLOUD_PORT}${HEALTH_CHECK_PATH}" 2>/dev/null)" || return 1
@@ -2263,14 +2447,11 @@ elif [[ "${RESTARTED}" -eq 0 ]]; then
   if systemctl is-active --quiet oxicloud; then HEALTH_STATE="läuft (nicht neu gestartet)"; else HEALTH_STATE="NICHT AKTIV"; fi
   echo "    Kein Neustart in diesem Lauf - Dienst: ${HEALTH_STATE}."
   [[ "${HEALTH_STATE}" == "NICHT AKTIV" ]] && echo "    Bitte prüfen: systemctl status oxicloud / journalctl -u oxicloud -n 50" >&2
-elif [[ "${SKIP_HEALTH_CHECK}" -eq 1 ]]; then
-  echo "    Überspringe Health-Check: ENV_OVERRIDE_SERVER_HOST='${ENV_OVERRIDE_SERVER_HOST}', der Dienst lauscht"
-  echo "    vermutlich nicht auf ${HEALTH_CHECK_HOST}. Manuell prüfen: systemctl status oxicloud"
 else
   echo "    Warte darauf, dass OxiCloud antwortet (bis zu $(( HEALTH_RETRIES * 2 )) s)..."
   if wait_healthy; then
     HEALTH_STATE="OK"
-    echo "    Health-Check erfolgreich (Port ${OXICLOUD_PORT}${HEALTH_CHECK_PATH})."
+    echo "    Health-Check erfolgreich (http://${HEALTH_CHECK_HOST}:${OXICLOUD_PORT}${HEALTH_CHECK_PATH})."
     if [[ "${NEED_DEPLOY}" -eq 1 ]] || ! release_valid "$(readlink -f "${CURRENT_GOOD_LINK}" 2>/dev/null)"; then
       mark_current_good
     fi
@@ -2440,6 +2621,10 @@ echo " Einstellungen:     ${INSTALL_CONF}"
 echo " OxiCloud-.env:     ${CONFIG_DIR}/.env - ${ENV_STATE}"
 echo " .env-Sprache:      $( [[ -n "${ENV_LANG_TEMPLATE}" ]] && echo "${ENV_LANGUAGE} (Vorlage $(basename "${ENV_LANG_TEMPLATE}"))" || echo "nicht verwaltet (ENV_LANGUAGE leer)" )"
 echo " Plugins:           $( [[ "${ENABLE_PLUGINS}" == "true" ]] && echo "aktiviert (--features plugins)" || echo "deaktiviert (Standard)" )"
+echo " Lauscht auf:       ${EFF_HOST_PLAIN:-127.0.0.1}:${OXICLOUD_PORT}"
+echo " Öffentliche URL:   ${EFF_BASE_URL:-NICHT GESETZT}"
+echo " Reverse Proxy:     $( [[ -n "${REVERSE_PROXY_IPS}" ]] && echo "${REVERSE_PROXY_IPS} (vertraut: ${PROXY_CIDRS_CSV})" || echo "keiner eingetragen" )"
+echo " Port-Schutz:       ${PORT_GUARD_STATE}"
 echo " Storage-Pfad:      ${STORAGE_DIR}"
 echo " Datenbank:         ${DB_NAME} (User: ${DB_USER}; Passwort in ${DB_PASS_FILE}, nur root)"
 echo " DB-Backups:        ${DB_BACKUP_DIR}$( [[ -n "${DB_BACKUP_FILE}" ]] && echo " (neu: $(basename "${DB_BACKUP_FILE}"))")"
@@ -2459,6 +2644,13 @@ if [[ "${CONF_STATE}" == "neu angelegt" ]]; then
   echo "Hinweis: ${INSTALL_CONF} wurde aus dem Konfigurationsblock dieses Scripts angelegt."
   echo "         Einstellungen ab jetzt DORT ändern. Falls du im alten Script eigene Werte"
   echo "         hattest:  sudo bash ${SCRIPT_PATH} --import-config /pfad/zum/alten/script"
+fi
+if [[ ${#NET_WARNINGS[@]} -gt 0 ]]; then
+  echo ""
+  echo "Netzwerk/Reverse Proxy - bitte prüfen:"
+  for w in "${NET_WARNINGS[@]}"; do
+    echo "  - ${w}" | fold -s -w 90 | sed '2,$s/^/    /'
+  done
 fi
 if [[ -n "${CONF_ADDED}" ]]; then
   echo ""
