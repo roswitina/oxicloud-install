@@ -3,12 +3,55 @@
 # Native (non-container) install script for OxiCloud
 # https://github.com/AtalayaLabs/OxiCloud
 #
-# Version:          1.26
+# Version:          1.27
 # Lizenz:           MIT
 # Erstellt am:      2026-07-13 15:59 UTC
-# Zuletzt geändert: 2026-10-08 UTC (.env-Status und Übersetzungshinweis in der Zusammenfassung)
+# Zuletzt geändert: 2026-11-30 UTC (Security- und Robustheits-Review)
 #
 # Changelog:
+#   1.27 - Security- und Robustheits-Review:
+#          SICHERHEIT
+#          1) DB-Passwort steht nicht mehr in der Zusammenfassung und damit
+#             nicht mehr im Install-Log. Das Log ist jetzt nur für root lesbar
+#             (600, auch nach logrotate). ACHTUNG: Ältere Logs enthalten das
+#             Passwort noch - siehe Hinweis am Ende des ersten Laufs.
+#          2) DB-Passwort taucht nicht mehr in Prozess-Kommandozeilen auf (ps,
+#             /proc/*/cmdline): CREATE/ALTER ROLE gehen per stdin an psql,
+#             DATABASE_URL wird für Migration und Build per stdin übergeben
+#             statt im "bash -c"-String.
+#          3) systemd-Unit: Der Dienst darf nur noch in den Storage-Pfad
+#             schreiben (ReadWritePaths ohne ${OXICLOUD_HOME}). Vorher konnte
+#             ein kompromittierter Dienst seine eigene Binary, den Quellcode
+#             und die Rust-Toolchain verändern. Geprüft am OxiCloud-Quellcode:
+#             Uploads, Suchindex, Cache und JWT-Secret liegen standardmäßig im
+#             Storage-Pfad, Temp-Dateien im (privaten) Temp-Verzeichnis.
+#          4) Zusätzliche systemd-Härtung (SERVICE_HARDENING, Standard true).
+#             Ändert sich die Unit, wird der Dienst jetzt neu gestartet und per
+#             Health-Check geprüft (vorher wirkte eine geänderte Unit erst beim
+#             nächsten Neustart). Antwortet er danach nicht, wird die vorherige
+#             Unit automatisch wiederhergestellt.
+#          5) NodeSource ohne "curl | bash": Repository und Signaturschlüssel
+#             werden direkt eingerichtet (Signed-By, apt prüft die Signatur).
+#          6) Build-Fallback bei veralteter Cargo.lock: nur noch, wenn cargo
+#             wirklich "--locked was passed" meldet, und ohne
+#             "cargo generate-lockfile" (das hob ALLE Abhängigkeiten ungeprüft
+#             auf die neueste Version). Stattdessen ergänzt ein Build ohne
+#             --locked nur das Fehlende; Cargo.lock wird danach zurückgesetzt.
+#          7) Webhook-Text wird per jq korrekt als JSON kodiert; sqlx-cli wird
+#             mit --locked installiert.
+#          FEHLER
+#          8) set_env_var(): Werte mit "#" (z. B. URL mit Fragment) ließen sed
+#             scheitern und brachen das Script ab. Jetzt awk statt sed.
+#          9) "ABBRUCH: unerwarteter Fehler" erschien fälschlich auch bei
+#             gewollten Abbrüchen nach einer fehlgeschlagenen Migration.
+#          10) RAM wird gerundet (16-GB-Maschine galt bisher als "15 GB").
+#          11) Build-Swap: eigene Datei (${OXICLOUD_HOME%/*}/oxicloud-build.swap)
+#             statt /swapfile, kein /etc/fstab-Eintrag mehr. Vorher konnte ein
+#             vorhandener, inaktiver /swapfile samt fstab-Eintrag überschrieben
+#             und gelöscht werden. Funktioniert jetzt auch auf btrfs; schlägt
+#             swapon fehl, wird ohne Swap weitergebaut statt abzubrechen.
+#          12) Schlägt das Tarball-Backup vor dem Leeren von ${OXICLOUD_HOME}
+#             fehl, bricht das Script jetzt ab, statt trotzdem zu löschen.
 #   1.26 - Zusammenfassung zeigt jetzt den Stand der .env: "keine Änderungen
 #          erforderlich", "N neue Variable(n) ergänzt (davon M noch nicht
 #          übersetzt)", "neu angelegt" oder "umgebaut", dazu die verwaltete
@@ -306,7 +349,7 @@ DB_USER="oxicloud"
 REPO_URL="https://github.com/AtalayaLabs/OxiCloud.git"
 
 # Script-Version (siehe Header-Kommentar oben)
-SCRIPT_VERSION="1.26"
+SCRIPT_VERSION="1.27"
 
 # Simulationsmodus: true = keine echten Änderungen am System, nur Logging.
 # Nützlich um z.B. eine geänderte Konfiguration (ENV_OVERRIDE_*, Pins, ...)
@@ -343,7 +386,7 @@ RUST_VERSION_PIN=""
 #          übersetzt, sonst auf Englisch mit Hinweis "noch nicht übersetzt").
 #   "en" = englische .env im Aufbau der example.env (gleiches Verfahren).
 # Ein Wechsel der Sprache baut die .env erneut um (wieder mit Prüfung).
-ENV_LANGUAGE=""
+ENV_LANGUAGE="de"
 ENV_TEMPLATE_DIR="/etc/oxicloud"
 
 # .env-Werte gezielt überschreiben (optional). Leer lassen ("") = den Wert
@@ -441,6 +484,17 @@ UPDATE_CHECK_CACHE="/etc/oxicloud/.update-check-install-oxicloud"
 # (Update-Check + OXICLOUD_VERSION_PIN=latest) angehängt. Leer lassen ("")
 # = anonyme Aufrufe wie bisher (Standard-Rate-Limit von GitHub gilt).
 GITHUB_TOKEN=""
+
+# Zusätzliche systemd-Härtung der OxiCloud-Unit (neu in 1.27). Prüfen mit:
+#   systemd-analyze security oxicloud
+# Nach einer Änderung der Unit startet das Script den Dienst neu und prüft ihn;
+# antwortet er nicht, wird die vorherige Unit wiederhergestellt. Falls eine
+# Zusatzfunktion (z. B. ffmpeg, ONNX, Plugins) damit Probleme macht: false.
+SERVICE_HARDENING=true
+# Weitere Pfade, in die der Dienst schreiben darf (durch Leerzeichen getrennt),
+# z. B. wenn OXICLOUD_TEMP_DIR, OXICLOUD_CHUNK_DIR oder ein lokales Storage-
+# Backend außerhalb des Storage-Pfads liegen. Standard: nur der Storage-Pfad.
+SERVICE_EXTRA_RW_PATHS=""
 ### ---------------------------------------------------------------------------
 
 # ---- Hilfsfunktion: GitHub-Requests optional mit Token authentifizieren ---
@@ -478,13 +532,19 @@ run() {
 # ("|| true" überall), damit weder Benachrichtigung noch Cleanup selbst
 # jemals den eigentlichen Exit-Code verschlucken.
 ROLLBACK_STATUS=""
-SWAP_FILE="/swapfile"
+# Fix (1.27/11): Eigener Dateiname statt /swapfile, damit ein vom Admin
+# angelegter Swapfile nie angefasst wird. Kein fstab-Eintrag (nur für die
+# Dauer dieses Laufs gedacht).
+SWAP_FILE="${OXICLOUD_HOME%/*}/oxicloud-build.swap"
 SWAP_AUTO_CREATED=0
 cleanup_on_exit() {
   local exit_code=$?
 
   # Fix (1.25): Unerwartete Abbrüche (set -e / pipefail) nicht mehr still.
-  if [[ "${exit_code}" -ne 0 && -n "${LAST_ERR_LINE:-}" ]]; then
+  # Fix (1.27/9): Nur melden, wenn der Exit-Code zum zuletzt gemerkten Fehler
+  # passt - sonst stammte der Eintrag von einem bewusst tolerierten Fehler
+  # und das Script hat sich danach mit eigener Meldung selbst beendet.
+  if [[ "${exit_code}" -ne 0 && -n "${LAST_ERR_LINE:-}" && "${LAST_ERR_STATUS:-}" == "${exit_code}" ]]; then
     echo "" >&2
     echo "==> ABBRUCH: unerwarteter Fehler in Zeile ${LAST_ERR_LINE} (Exit-Code ${exit_code})." >&2
     echo "    Befehl: ${LAST_ERR_CMD:-?}" >&2
@@ -495,7 +555,6 @@ cleanup_on_exit() {
     echo "==> Cleanup: entferne automatisch angelegten Swapfile ${SWAP_FILE} wieder..." >&2
     swapoff "${SWAP_FILE}" 2>/dev/null || true
     rm -f "${SWAP_FILE}" 2>/dev/null || true
-    sed -i "\#^${SWAP_FILE} #d" /etc/fstab 2>/dev/null || true
   fi
 
   if [[ "${exit_code}" -ne 0 && -n "${NOTIFY_WEBHOOK_URL}" ]]; then
@@ -504,8 +563,13 @@ cleanup_on_exit() {
     local msg="OxiCloud install/update auf '${host}' fehlgeschlagen (Exit-Code ${exit_code})."
     [[ -n "${ROLLBACK_STATUS}" ]] && msg="${msg} ${ROLLBACK_STATUS}"
     msg="${msg} Log: ${LOG_FILE:-/var/log/oxicloud-install.log}"
+    # Fix (1.27/7): jq kodiert Anführungszeichen, Backslashes und Zeilenumbrüche
+    # korrekt (vorher wurde nur " escaped -> ungültiges JSON möglich).
+    local payload
+    payload="$(jq -nc --arg t "${msg}" '{text: $t}' 2>/dev/null)" \
+      || payload="$(printf '{"text":"%s"}' "${msg//[\"\\]/}")"
     curl -fsS -m 10 -X POST -H "Content-Type: application/json" \
-      -d "$(printf '{"text":"%s"}' "${msg//\"/\\\"}")" \
+      --data-binary "${payload}" \
       "${NOTIFY_WEBHOOK_URL}" >/dev/null 2>&1 || true
   fi
   return "${exit_code}"
@@ -513,8 +577,9 @@ cleanup_on_exit() {
 trap cleanup_on_exit EXIT
 # Fix (1.25): merkt sich Zeile und Befehl eines unerwarteten Fehlers für die
 # Meldung in cleanup_on_exit (errtrace, damit das auch in Funktionen greift).
+# Fix (1.27/9): zusätzlich den Exit-Code, siehe cleanup_on_exit.
 set -o errtrace
-trap 'LAST_ERR_LINE=${LINENO}; LAST_ERR_CMD=${BASH_COMMAND}' ERR
+trap 'LAST_ERR_STATUS=$?; LAST_ERR_LINE=${LINENO}; LAST_ERR_CMD=${BASH_COMMAND}' ERR
 
 if [[ $EUID -ne 0 ]]; then
   echo "Bitte als root bzw. mit sudo ausführen." >&2
@@ -549,8 +614,20 @@ if command -v logrotate &>/dev/null; then
   missingok
   notifempty
   copytruncate
+  su root root
+  create 0600 root root
 }
 EOF
+fi
+
+# Fix (1.27/1): Install-Log nur für root lesbar (es enthält Pfade, Hostnamen
+# und bis 1.26 auch das DB-Passwort). Ältere, rotierte Logs mitkorrigieren.
+touch "${LOG_FILE}"
+chmod 600 "${LOG_FILE}" "${LOG_FILE}".* 2>/dev/null || true
+LOG_HAD_DB_PASSWORD=0
+OLD_PW_LOG_RE='^ DB-Passwort: +[0-9a-f]{32}$'
+if grep -Eqs "${OLD_PW_LOG_RE}" "${LOG_FILE}" || zgrep -Eqs "${OLD_PW_LOG_RE}" "${LOG_FILE}".* 2>/dev/null; then
+  LOG_HAD_DB_PASSWORD=1
 fi
 
 exec > >(tee -a "${LOG_FILE}") 2>&1
@@ -558,6 +635,8 @@ echo ""
 echo "===== Install-Lauf gestartet: $(date '+%Y-%m-%d %H:%M:%S') (Script-Version ${SCRIPT_VERSION}) ====="
 
 # ---- Backup-Helfer: legt vor jedem Überschreiben eine Zeitstempel-Kopie an -
+# Setzt LAST_BACKUP_PATH auf die angelegte Kopie (neu in 1.27).
+LAST_BACKUP_PATH=""
 backup_file() {
   local file="$1"
   if [[ -f "${file}" ]]; then
@@ -570,6 +649,7 @@ backup_file() {
       backup_path="${backup_dir}/${base}.${ts}-$$.bak"
     fi
     cp -p "${file}" "${backup_path}"
+    LAST_BACKUP_PATH="${backup_path}"
     echo "    Backup angelegt: ${backup_path}"
 
     if [[ "${GENERIC_BACKUP_KEEP}" -gt 0 ]]; then
@@ -589,7 +669,9 @@ RECOMMENDED_BUILD_CPUS=4
 RECOMMENDED_BUILD_RAM_GB=16
 RECOMMENDED_BUILD_DISK_GB=20
 ACTUAL_CPUS="$(nproc)"
-ACTUAL_RAM_GB="$(($(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 / 1024))"
+# Fix (1.27/10): gerundet statt abgeschnitten - eine 16-GB-Maschine meldet
+# etwas weniger als 16 GiB MemTotal und galt bisher als "15 GB" (= knapp).
+ACTUAL_RAM_GB="$(( ($(awk '/MemTotal/{print $2}' /proc/meminfo) + 524288) / 1048576 ))"
 # Fix (1.18/12): df-Ermittlung kann bei einem exotischen/nicht existierenden
 # OXICLOUD_HOME-Elternverzeichnis eine leere Zeichenkette liefern - das ließ
 # den späteren Integer-Vergleich ("-lt") mit "integer expression expected"
@@ -768,6 +850,35 @@ else
   fi
 fi
 
+# Fix (1.27/5): NodeSource-Repository direkt einrichten statt
+# "curl .../setup_XX.x | bash -" (fremdes Script ungeprüft als root). Der
+# Schlüssel wird ASCII-armored als .asc abgelegt (apt liest das direkt, kein
+# gpg nötig); apt prüft damit jede Paketsignatur. Die Pin-Datei bevorzugt wie
+# beim Original-Setup-Script nodejs aus NodeSource vor dem Distributionspaket.
+setup_nodesource_repo() {
+  local major="$1" keyring="/etc/apt/keyrings/nodesource.asc" tmpkey
+  mkdir -p /etc/apt/keyrings
+  tmpkey="$(mktemp)"
+  if ! curl -fsSL -m 30 https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o "${tmpkey}" \
+     || ! grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' "${tmpkey}"; then
+    rm -f "${tmpkey}"
+    echo "Fehler: NodeSource-Signaturschlüssel konnte nicht geladen werden." >&2
+    exit 1
+  fi
+  install -m 644 "${tmpkey}" "${keyring}"
+  rm -f "${tmpkey}"
+  # Alte, vom NodeSource-Setup-Script angelegte Quelldateien ersetzen (sonst
+  # meldet apt "Conflicting values set for option Signed-By").
+  rm -f /etc/apt/sources.list.d/nodesource.sources
+  echo "deb [signed-by=${keyring}] https://deb.nodesource.com/node_${major}.x nodistro main" \
+    > /etc/apt/sources.list.d/nodesource.list
+  cat > /etc/apt/preferences.d/nodejs <<'EOF'
+Package: nodejs
+Pin: origin deb.nodesource.com
+Pin-Priority: 600
+EOF
+}
+
 CURRENT_NODE_MAJOR="0"
 if command -v node &>/dev/null; then
   CURRENT_NODE_MAJOR="$(node -v | sed 's/v//;s/\..*//')"
@@ -778,7 +889,8 @@ if [[ "${CURRENT_NODE_MAJOR}" -ne "${LATEST_LTS_MAJOR}" ]]; then
   if [[ "${DRY_RUN}" == "true" ]]; then
     echo "    [DRY_RUN] würde Node.js ${LATEST_LTS_MAJOR}.x installieren."
   else
-    curl -fsSL "https://deb.nodesource.com/setup_${LATEST_LTS_MAJOR}.x" | bash -
+    setup_nodesource_repo "${LATEST_LTS_MAJOR}"
+    apt-get update -y
     apt-get install -y nodejs
   fi
 else
@@ -810,14 +922,18 @@ echo "==> Lege PostgreSQL-Rolle und Datenbank an (falls noch nicht vorhanden)...
 if [[ "${DRY_RUN}" == "true" ]]; then
   echo "    [DRY_RUN] würde Rolle/Datenbank '${DB_USER}'/'${DB_NAME}' anlegen (falls nötig) und Passwort setzen."
 else
-  sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1 || \
-    sudo -u postgres psql -c "CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';"
+  # Fix (1.27/2): SQL mit Passwort geht per stdin an psql (Here-String),
+  # nicht per "-c" - sonst steht es in der Prozessliste (ps/proc/*/cmdline).
+  if [[ "$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'")" != "1" ]]; then
+    sudo -u postgres psql -q -v ON_ERROR_STOP=1 <<< "CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';"
+  fi
 
-  sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1 || \
-    sudo -u postgres psql -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};"
+  if [[ "$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'")" != "1" ]]; then
+    sudo -u postgres psql -q -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};"
+  fi
 
   echo "==> Stelle sicher, dass das DB-Passwort mit ${DB_PASS_FILE} übereinstimmt..."
-  sudo -u postgres psql -c "ALTER ROLE ${DB_USER} WITH PASSWORD '${DB_PASS}';" >/dev/null
+  sudo -u postgres psql -q -v ON_ERROR_STOP=1 >/dev/null <<< "ALTER ROLE ${DB_USER} WITH PASSWORD '${DB_PASS}';"
 fi
 
 if [[ "${DB_PASS_IS_NEW}" -eq 1 && "${DRY_RUN}" != "true" ]]; then
@@ -826,6 +942,20 @@ if [[ "${DB_PASS_IS_NEW}" -eq 1 && "${DRY_RUN}" != "true" ]]; then
 fi
 
 DATABASE_URL="postgres://${DB_USER}:${DB_PASS}@localhost:5432/${DB_NAME}"
+
+# Fix (1.27/2): Führt Befehle als ${OXICLOUD_USER} im Repository aus, mit
+# DATABASE_URL in der Umgebung. Die URL (samt Passwort) wird per stdin
+# übergeben und steht damit NICHT im "bash -c"-String, der für alle lokalen
+# Benutzer in der Prozessliste sichtbar wäre. stdin ist danach leer - die
+# Befehle dürfen also nicht interaktiv sein (sind sie nicht).
+as_oxicloud_with_db() {
+  printf '%s\n' "${DATABASE_URL}" | sudo -u "${OXICLOUD_USER}" bash -c "
+    IFS= read -r DATABASE_URL; export DATABASE_URL
+    source '${RUSTUP_ENV}'
+    cd '${OXICLOUD_HOME}'
+    $1
+  "
+}
 
 echo "==> Teste Datenbankverbindung mit den ermittelten Zugangsdaten..."
 if [[ "${DRY_RUN}" != "true" ]]; then
@@ -907,8 +1037,14 @@ if [[ ! -d "${OXICLOUD_HOME}/.git" ]]; then
     if [[ "${DRY_RUN}" == "true" ]]; then
       echo "    [DRY_RUN] würde Tarball anlegen und danach ${OXICLOUD_HOME} leeren."
     else
-      tar -czf "${PRE_CLONE_BACKUP_FILE}" -C "$(dirname "${OXICLOUD_HOME}")" "$(basename "${OXICLOUD_HOME}")" 2>/dev/null || \
-        echo "    WARNUNG: Tarball-Backup konnte nicht angelegt werden, fahre trotzdem fort." >&2
+      # Fix (1.27/12): Ohne Backup wird nichts gelöscht.
+      if ! tar -czf "${PRE_CLONE_BACKUP_FILE}" -C "$(dirname "${OXICLOUD_HOME}")" "$(basename "${OXICLOUD_HOME}")"; then
+        rm -f "${PRE_CLONE_BACKUP_FILE}"
+        echo "FEHLER: Tarball-Backup von ${OXICLOUD_HOME} ist fehlgeschlagen - lösche nichts und breche ab." >&2
+        echo "Bitte den Inhalt von ${OXICLOUD_HOME} prüfen bzw. selbst sichern und das Script erneut ausführen." >&2
+        exit 1
+      fi
+      chmod 600 "${PRE_CLONE_BACKUP_FILE}"
       find "${OXICLOUD_HOME}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     fi
   fi
@@ -1006,7 +1142,7 @@ if ! sudo -u "${OXICLOUD_USER}" bash -c "source '${RUSTUP_ENV}' && command -v sq
   if [[ "${DRY_RUN}" == "true" ]]; then
     echo "    [DRY_RUN] würde sqlx-cli installieren."
   else
-    sudo -u "${OXICLOUD_USER}" bash -c "source '${RUSTUP_ENV}' && cargo install sqlx-cli --no-default-features --features rustls,postgres"
+    sudo -u "${OXICLOUD_USER}" bash -c "source '${RUSTUP_ENV}' && cargo install --locked sqlx-cli --no-default-features --features rustls,postgres"
   fi
 else
   echo "    sqlx-cli ist bereits installiert."
@@ -1061,25 +1197,40 @@ if [[ "${NEED_BUILD}" -eq 1 ]]; then
   print_build_resource_banner
 fi
 
-if [[ "${NEED_BUILD}" -eq 1 && "${ACTUAL_RAM_GB}" -lt "${RECOMMENDED_BUILD_RAM_GB}" ]] && ! swapon --show | grep -q .; then
-  echo "==> Wenig RAM erkannt, Rebuild ansteht und kein Swap aktiv: lege automatisch einen ${SWAP_SIZE_GB} GB Swapfile an (${SWAP_FILE})..."
-  if [[ "${DRY_RUN}" == "true" ]]; then
-    echo "    [DRY_RUN] würde Swapfile ${SWAP_FILE} (${SWAP_SIZE_GB} GB) anlegen und aktivieren."
+# Fix (1.27/11): Eigene Swap-Datei statt /swapfile, kein fstab-Eintrag (der
+# Swap ist nur für diesen Lauf gedacht und wird vom EXIT-Trap entfernt).
+# "swapon --show" wird per $(...) statt "| grep -q" ausgewertet (pipefail-
+# Falle wie in 1.25). Klappt swapon nicht (z. B. Dateisystem ohne Swap-
+# Unterstützung), wird ohne Swap weitergebaut statt abzubrechen.
+if [[ "${NEED_BUILD}" -eq 1 && "${ACTUAL_RAM_GB}" -lt "${RECOMMENDED_BUILD_RAM_GB}" && -z "$(swapon --show --noheadings 2>/dev/null)" ]]; then
+  if [[ "${ACTUAL_DISK_GB}" -lt $(( SWAP_SIZE_GB + 10 )) ]]; then
+    echo "==> Wenig RAM und kein Swap aktiv - für einen ${SWAP_SIZE_GB}-GB-Build-Swap ist aber zu wenig"
+    echo "    Platz frei (${ACTUAL_DISK_GB} GB). Baue ohne Swap; bei 'signal: 9, SIGKILL' bitte RAM erhöhen."
   else
-    if [[ -f "${SWAP_FILE}" ]]; then
-      chmod 600 "${SWAP_FILE}"
-      mkswap "${SWAP_FILE}" &>/dev/null || true
-      swapon "${SWAP_FILE}"
+    echo "==> Wenig RAM erkannt, Rebuild ansteht und kein Swap aktiv: lege vorübergehend ${SWAP_SIZE_GB} GB Swap an (${SWAP_FILE})..."
+    if [[ "${DRY_RUN}" == "true" ]]; then
+      echo "    [DRY_RUN] würde ${SWAP_FILE} (${SWAP_SIZE_GB} GB) anlegen und aktivieren."
     else
-      fallocate -l "${SWAP_SIZE_GB}G" "${SWAP_FILE}"
-      chmod 600 "${SWAP_FILE}"
-      mkswap "${SWAP_FILE}"
-      swapon "${SWAP_FILE}"
+      # Reste eines abgebrochenen Laufs entfernen (die Datei gehört nur uns).
+      swapoff "${SWAP_FILE}" 2>/dev/null || true
+      rm -f "${SWAP_FILE}"
+      SWAP_AUTO_CREATED=1   # ab hier räumt der EXIT-Trap in jedem Fall auf
+      ( umask 077
+        : > "${SWAP_FILE}"
+        chattr +C "${SWAP_FILE}" 2>/dev/null || true   # btrfs: kein Copy-on-Write
+        fallocate -l "${SWAP_SIZE_GB}G" "${SWAP_FILE}" 2>/dev/null \
+          || dd if=/dev/zero of="${SWAP_FILE}" bs=1M count=$(( SWAP_SIZE_GB * 1024 )) status=none
+      ) && chmod 600 "${SWAP_FILE}" && mkswap "${SWAP_FILE}" >/dev/null && swapon "${SWAP_FILE}" \
+        && SWAP_OK=1 || SWAP_OK=0
+      if [[ "${SWAP_OK}" -eq 1 ]]; then
+        echo "    Swap aktiv. Er wird nach diesem Lauf (Erfolg oder Fehlschlag) automatisch wieder entfernt."
+      else
+        echo "    WARNUNG: Swap konnte nicht aktiviert werden (Dateisystem?). Baue ohne Swap weiter." >&2
+        swapoff "${SWAP_FILE}" 2>/dev/null || true
+        rm -f "${SWAP_FILE}"
+        SWAP_AUTO_CREATED=0
+      fi
     fi
-    grep -q "^${SWAP_FILE} " /etc/fstab 2>/dev/null || { backup_file "/etc/fstab"; echo "${SWAP_FILE} none swap sw 0 0" >> /etc/fstab; }
-    SWAP_AUTO_CREATED=1
-    echo "    >>> WICHTIG: Swapfile wurde automatisch angelegt und aktiviert (als OOM-Schutz beim Kompilieren)."
-    echo "    >>> Er wird nach Abschluss dieses Laufs (Erfolg oder Fehlschlag) automatisch wieder entfernt."
   fi
   echo ""
 fi
@@ -1332,6 +1483,11 @@ env_convert_language() {
   return 0
 }
 
+# Neu (1.27): Wirksame Einstellungen vor dem Abgleich merken. Ändern sie sich
+# (z. B. neues DB-Passwort, ENV_OVERRIDE_*), wird der Dienst unten neu
+# gestartet - vorher wirkte eine geänderte .env erst beim nächsten Neustart.
+ENV_EFFECTIVE_BEFORE=""
+[[ -f "${CONFIG_DIR}/.env" ]] && ENV_EFFECTIVE_BEFORE="$(env_effective "${CONFIG_DIR}/.env" | sha256sum)"
 env_texts
 ENV_ADDED_TOTAL=0; ENV_ADDED_UNTRANSLATED=0; ENV_CONVERTED=0; ENV_CONVERT_FAILED=0; ENV_CREATED=0
 ENV_TEMPLATE_CHANGED=0; ENV_UNTRANSLATED_KEYS=""
@@ -1400,19 +1556,29 @@ fi
 # Sonderzeichen (&, /, \) im Wert (z.B. eine ENV_OVERRIDE_BASE_URL mit
 # Query-String oder Fragment) nicht zu einer fehlerhaften Ersetzung oder
 # einer kaputten .env führen.
+# Fix (1.27/8): Das sed-Escaping galt für den Trenner "/", verwendet wurde
+# aber "#" - ein Wert mit "#" (z. B. URL mit Fragment) brach sed und damit das
+# ganze Script ab. Jetzt awk; Schlüssel und Wert kommen über die Umgebung
+# (ENVIRON), so dass keinerlei Zeichen im Wert eine Sonderbedeutung hat.
+# Inhalt per "cat >" zurückschreiben, damit Rechte/Besitzer erhalten bleiben.
 set_env_var() {
-  local key="$1" value="$2" file="$3"
-  local escaped_value
-  escaped_value="$(printf '%s' "${value}" | sed -e 's/[&/\]/\\&/g')"
+  local key="$1" value="$2" file="$3" tmp
   if [[ "${DRY_RUN}" == "true" ]]; then
-    echo "    [DRY_RUN] würde in ${file} setzen: ${key}=${value}"
-    return
+    case "${key}" in
+      *DATABASE_URL*|*CONNECTION_STRING*|*PASSWORD*|*SECRET*) echo "    [DRY_RUN] würde in ${file} setzen: ${key}=…" ;;
+      *) echo "    [DRY_RUN] würde in ${file} setzen: ${key}=${value}" ;;
+    esac
+    return 0
   fi
-  if grep -q "^${key}=" "${file}"; then
-    sed -i "s#^${key}=.*#${key}=${escaped_value}#" "${file}"
-  else
-    echo "${key}=${value}" >> "${file}"
-  fi
+  tmp="$(mktemp)"
+  SEV_KEY="${key}" SEV_VALUE="${value}" awk '
+    BEGIN { k = ENVIRON["SEV_KEY"]; v = ENVIRON["SEV_VALUE"]; n = length(k) + 1; found = 0 }
+    substr($0, 1, n) == k "=" { print k "=" v; found = 1; next }
+    { print }
+    END { if (!found) print k "=" v }
+  ' "${file}" > "${tmp}"
+  cat "${tmp}" > "${file}"
+  rm -f "${tmp}"
 }
 
 if [[ "${DRY_RUN}" != "true" ]]; then
@@ -1476,6 +1642,12 @@ if [[ "${DRY_RUN}" != "true" ]]; then
   chown root:"${OXICLOUD_USER}" "${CONFIG_DIR}/.env"
   chmod 640 "${CONFIG_DIR}/.env"
 fi
+ENV_EFFECTIVE_CHANGED=0
+if [[ "${DRY_RUN}" != "true" && -n "${ENV_EFFECTIVE_BEFORE}" \
+      && "$(env_effective "${CONFIG_DIR}/.env" | sha256sum)" != "${ENV_EFFECTIVE_BEFORE}" ]]; then
+  ENV_EFFECTIVE_CHANGED=1
+  echo "    Wirksame .env-Einstellungen haben sich geändert - Dienst wird unten neu gestartet."
+fi
 
 echo "==> Erstelle Datenbank-Backup vor der Migration..."
 DB_BACKUP_DIR="/etc/oxicloud/db-backups"
@@ -1512,12 +1684,7 @@ else
   # bei Bedarf (siehe unten) ein zweites Mal aufgerufen werden kann, ohne
   # den Aufruf doppelt auszuschreiben.
   run_migrations() {
-    sudo -u "${OXICLOUD_USER}" bash -c "
-      source '${RUSTUP_ENV}'
-      cd '${OXICLOUD_HOME}'
-      export DATABASE_URL='${DATABASE_URL}'
-      cargo sqlx migrate run
-    "
+    as_oxicloud_with_db "cargo sqlx migrate run"
   }
 
   # Ausgabe wird sowohl mitgeschrieben (für die spätere Auswertung des
@@ -1526,6 +1693,9 @@ else
   MIGRATE_OUTPUT="$(run_migrations 2>&1)"
   MIGRATE_STATUS=$?
   set -e
+  # Fix (1.27/9): Der ERR-Trap feuert auch unter "set +e"; dieser bewusst
+  # tolerierte Fehler soll später nicht als "unerwarteter Fehler" erscheinen.
+  LAST_ERR_LINE=""; LAST_ERR_STATUS=""
   echo "${MIGRATE_OUTPUT}"
 
   if [[ "${MIGRATE_STATUS}" -ne 0 ]]; then
@@ -1590,29 +1760,28 @@ if [[ "${NEED_BUILD}" -eq 1 ]]; then
     "
 
     echo "==> Baue OxiCloud im Release-Modus (das kann einige Minuten dauern)..."
-    if ! sudo -u "${OXICLOUD_USER}" bash -c "
-      source '${RUSTUP_ENV}'
-      cd '${OXICLOUD_HOME}'
-      export DATABASE_URL='${DATABASE_URL}'
-      cargo build --release --locked ${BUILD_FEATURES}
-    "; then
-      echo "    'cargo build --locked' ist fehlgeschlagen - vermutlich passt die"
-      echo "    eingecheckte Cargo.lock nicht mehr zur Cargo.toml (Upstream hat sie"
-      echo "    beim letzten Commit nicht mit aktualisiert). Erzeuge die Lockfile"
-      echo "    neu und versuche den Build genau einmal erneut..."
-      sudo -u "${OXICLOUD_USER}" bash -c "
-        source '${RUSTUP_ENV}'
-        cd '${OXICLOUD_HOME}'
-        cargo generate-lockfile
-      "
-      echo "    Lockfile neu erzeugt, wiederhole den Release-Build mit --locked..."
-      sudo -u "${OXICLOUD_USER}" bash -c "
-        source '${RUSTUP_ENV}'
-        cd '${OXICLOUD_HOME}'
-        export DATABASE_URL='${DATABASE_URL}'
-        cargo build --release --locked ${BUILD_FEATURES}
-      "
+    # Fix (1.27/6): Ausweichversuch nur, wenn cargo tatsächlich eine nicht
+    # passende Cargo.lock meldet - ein echter Kompilierfehler bricht sofort
+    # ab. Statt "cargo generate-lockfile" (hob ALLE Abhängigkeiten ungeprüft
+    # auf die neueste Version) baut der zweite Versuch ohne --locked: cargo
+    # ergänzt dann nur das, was in der Lockfile fehlt. Danach wird Cargo.lock
+    # zurückgesetzt, damit der nächste Lauf keine "lokale Änderung" sieht.
+    BUILD_LOG="$(mktemp)"
+    if ! as_oxicloud_with_db "cargo build --release --locked ${BUILD_FEATURES}" 2>&1 | tee "${BUILD_LOG}"; then
+      if grep -q -- '--locked was passed' "${BUILD_LOG}"; then
+        rm -f "${BUILD_LOG}"
+        echo "    Die eingecheckte Cargo.lock passt nicht zur Cargo.toml (Upstream hat sie"
+        echo "    nicht mit aktualisiert). Baue einmal ohne --locked - cargo ergänzt nur"
+        echo "    die fehlenden Einträge, bestehende Versionen bleiben unverändert..."
+        as_oxicloud_with_db "cargo build --release ${BUILD_FEATURES}"
+        sudo -u "${OXICLOUD_USER}" git -C "${OXICLOUD_HOME}" checkout -- Cargo.lock
+      else
+        rm -f "${BUILD_LOG}"
+        echo "FEHLER: 'cargo build --release' ist fehlgeschlagen (siehe Ausgabe oben)." >&2
+        exit 1
+      fi
     fi
+    rm -f "${BUILD_LOG}"
 
     echo -n "${BUILD_FEATURES}" > "${FEATURES_STATE_FILE}"
 
@@ -1659,11 +1828,47 @@ if [[ "${DRY_RUN}" != "true" && ! -e "${BIN_PATH}" ]]; then
 fi
 
 echo "==> Richte systemd-Service ein..."
-if [[ "${DRY_RUN}" == "true" ]]; then
-  echo "    [DRY_RUN] würde /etc/systemd/system/oxicloud.service (neu) schreiben."
-else
-  backup_file "/etc/systemd/system/oxicloud.service"
-  cat > /etc/systemd/system/oxicloud.service <<EOF
+UNIT_FILE="/etc/systemd/system/oxicloud.service"
+
+# Fix (1.27/3): Der Dienst darf nur noch in den Storage-Pfad schreiben (plus
+# optional SERVICE_EXTRA_RW_PATHS). Vorher stand hier auch ${OXICLOUD_HOME} -
+# damit konnte ein kompromittierter Dienst seine eigene Binary, den Quellcode
+# und die Rust-Toolchain verändern. OxiCloud liest aus ${OXICLOUD_HOME} nur
+# (static-dist, resources/themes); Uploads, Suchindex, Cache und JWT-Secret
+# liegen standardmäßig unter OXICLOUD_STORAGE_PATH, Temp-Dateien in /tmp
+# (PrivateTmp). Zusatzpfade mit "-" = kein Startfehler, falls nicht vorhanden.
+UNIT_RW_PATHS="${STORAGE_DIR}"
+for extra_rw in ${SERVICE_EXTRA_RW_PATHS}; do
+  UNIT_RW_PATHS="${UNIT_RW_PATHS} -${extra_rw}"
+done
+
+# Fix (1.27/4): Zusätzliche Härtung, abschaltbar über SERVICE_HARDENING.
+# Bewusst NICHT gesetzt: MemoryDenyWriteExecute (bricht die WASM-JIT der
+# Plugins und ggf. ONNX).
+UNIT_HARDENING=""
+if [[ "${SERVICE_HARDENING}" == "true" ]]; then
+  UNIT_HARDENING="PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0027"
+fi
+
+UNIT_NEW="$(mktemp)"
+cat > "${UNIT_NEW}" <<EOF
 [Unit]
 Description=OxiCloud - self-hosted cloud storage
 After=network.target postgresql.service
@@ -1682,18 +1887,47 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${STORAGE_DIR} ${OXICLOUD_HOME}
+ReadWritePaths=${UNIT_RW_PATHS}
+${UNIT_HARDENING}
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+# Fix (1.27/4): Unit nur schreiben (und sichern), wenn sie sich ändert - und
+# dann den Dienst neu starten und prüfen. Vorher wurde sie bei jedem Lauf neu
+# geschrieben, eine Änderung wirkte aber erst beim nächsten Neustart.
+UNIT_CHANGED=0
+UNIT_PREV_BACKUP=""
+if cmp -s "${UNIT_NEW}" "${UNIT_FILE}"; then
+  echo "    Unit unverändert."
+elif [[ "${DRY_RUN}" == "true" ]]; then
+  echo "    [DRY_RUN] würde ${UNIT_FILE} aktualisieren und den Dienst neu starten:"
+  if [[ -f "${UNIT_FILE}" ]]; then diff -u "${UNIT_FILE}" "${UNIT_NEW}" | sed 's/^/      /' || true; fi
+else
+  if [[ -f "${UNIT_FILE}" ]]; then
+    backup_file "${UNIT_FILE}"
+    UNIT_PREV_BACKUP="${LAST_BACKUP_PATH}"
+  fi
+  install -m 644 "${UNIT_NEW}" "${UNIT_FILE}"
+  UNIT_CHANGED=1
+  echo "    Unit aktualisiert (u. a. Schreibrechte/Härtung), Dienst wird neu gestartet und geprüft."
 fi
+rm -f "${UNIT_NEW}"
 
 run systemctl daemon-reload
-if [[ "${NEED_BUILD}" -eq 1 ]]; then
+RESTARTED=0
+if [[ "${NEED_BUILD}" -eq 1 || "${UNIT_CHANGED}" -eq 1 || "${ENV_EFFECTIVE_CHANGED}" -eq 1 ]]; then
+  RESTARTED=1
   run systemctl enable oxicloud
   run systemctl restart oxicloud
-  echo "    Dienst wurde neu gestartet (neues Binary)."
+  if [[ "${NEED_BUILD}" -eq 1 ]]; then
+    echo "    Dienst wurde neu gestartet (neues Binary)."
+  elif [[ "${UNIT_CHANGED}" -eq 1 ]]; then
+    echo "    Dienst wurde neu gestartet (geänderte Unit)."
+  else
+    echo "    Dienst wurde neu gestartet (geänderte .env)."
+  fi
 else
   run systemctl enable --now oxicloud
   echo "    Dienst läuft bereits / wurde gestartet, kein Neustart nötig."
@@ -1720,34 +1954,69 @@ check_health() {
   return 1
 }
 
-if [[ "${DRY_RUN}" == "true" ]]; then
-  echo "==> [DRY_RUN] Health-Check/Rollback-Logik übersprungen."
-elif [[ "${NEED_BUILD}" -eq 1 && "${SKIP_HEALTH_CHECK}" -eq 1 ]]; then
-  echo "==> Überspringe automatischen Health-Check: ENV_OVERRIDE_SERVER_HOST ist auf"
-  echo "    '${ENV_OVERRIDE_SERVER_HOST}' gesetzt, der Dienst lauscht damit vermutlich nicht auf"
-  echo "    ${HEALTH_CHECK_HOST}. Bitte manuell prüfen: systemctl status oxicloud / journalctl -u oxicloud -f"
-elif [[ "${NEED_BUILD}" -eq 1 ]]; then
-  echo "==> Prüfe, ob der Dienst nach dem Neustart tatsächlich läuft und antwortet..."
-  HEALTH_OK=0
+# Wartet bis zu HEALTH_RETRIES x 2 s darauf, dass der Dienst läuft und antwortet.
+wait_healthy() {
+  local i
   for i in $(seq 1 "${HEALTH_RETRIES}"); do
     sleep 2
     if systemctl is-active --quiet oxicloud && check_health; then
-      HEALTH_OK=1
-      break
+      return 0
     fi
   done
+  return 1
+}
 
-  if [[ "${HEALTH_OK}" -eq 1 ]]; then
+mark_current_good() {
+  sudo -u "${OXICLOUD_USER}" ln -sfn "$(readlink -f "${CURRENT_LINK}")" "${CURRENT_GOOD_LINK}"
+  echo "    'current-good' aktualisiert -> $(readlink -f "${CURRENT_GOOD_LINK}")"
+}
+
+if [[ "${DRY_RUN}" == "true" ]]; then
+  echo "==> [DRY_RUN] Health-Check/Rollback-Logik übersprungen."
+elif [[ "${RESTARTED}" -eq 0 ]]; then
+  :   # nichts neu gestartet, nichts zu prüfen
+elif [[ "${SKIP_HEALTH_CHECK}" -eq 1 ]]; then
+  echo "==> Überspringe automatischen Health-Check: ENV_OVERRIDE_SERVER_HOST ist auf"
+  echo "    '${ENV_OVERRIDE_SERVER_HOST}' gesetzt, der Dienst lauscht damit vermutlich nicht auf"
+  echo "    ${HEALTH_CHECK_HOST}. Bitte manuell prüfen: systemctl status oxicloud / journalctl -u oxicloud -f"
+else
+  echo "==> Prüfe, ob der Dienst nach dem Neustart tatsächlich läuft und antwortet..."
+  if wait_healthy; then
     echo "    Health-Check erfolgreich, Dienst antwortet auf Port ${OXICLOUD_PORT}${HEALTH_CHECK_PATH}."
     # Fix (1.18/6): current-good wird NUR nach erfolgreichem Health-Check
     # aktualisiert - dient als verlässliches Rollback-Ziel, das garantiert
     # schon einmal gesund lief (im Gegensatz zu "irgendein anderes Release").
-    ln -sfn "$(readlink -f "${CURRENT_LINK}")" "${CURRENT_GOOD_LINK}"
-    echo "    'current-good' aktualisiert -> $(readlink -f "${CURRENT_GOOD_LINK}")"
+    if [[ "${NEED_BUILD}" -eq 1 || ! -e "${CURRENT_GOOD_LINK}" ]]; then
+      mark_current_good
+    fi
   else
     echo "FEHLER: Dienst antwortet nach ${HEALTH_RETRIES} Versuchen (je 2s) nicht auf Port ${OXICLOUD_PORT}${HEALTH_CHECK_PATH}." >&2
     echo "    Prüfe: journalctl -u oxicloud -n 50 --no-pager" >&2
     journalctl -u oxicloud -n 50 --no-pager >&2 || true
+
+    # Neu (1.27): Wurde die Unit geändert, zuerst die vorherige Unit
+    # wiederherstellen - die häufigste Ursache ist dann eine Härtungsoption,
+    # die in dieser Umgebung (z. B. unprivilegierter LXC-Container) nicht geht.
+    if [[ "${UNIT_CHANGED}" -eq 1 && -n "${UNIT_PREV_BACKUP}" ]]; then
+      echo "    Stelle die vorherige systemd-Unit wieder her (${UNIT_PREV_BACKUP})..." >&2
+      install -m 644 "${UNIT_PREV_BACKUP}" "${UNIT_FILE}"
+      systemctl daemon-reload
+      systemctl restart oxicloud || true
+      if wait_healthy; then
+        echo "    Mit der vorherigen Unit läuft der Dienst wieder." >&2
+        echo "    Ursache ist also die neue Unit: SERVICE_HARDENING=false setzen bzw." >&2
+        echo "    fehlende Schreibpfade in SERVICE_EXTRA_RW_PATHS eintragen (siehe Journal oben)." >&2
+        if [[ "${NEED_BUILD}" -eq 1 ]]; then mark_current_good; fi
+        ROLLBACK_STATUS="Neue systemd-Unit startet nicht, vorherige Unit wiederhergestellt (Dienst läuft). SERVICE_HARDENING/SERVICE_EXTRA_RW_PATHS prüfen."
+        exit 1
+      fi
+      echo "    Auch mit der vorherigen Unit antwortet der Dienst nicht." >&2
+    fi
+
+    if [[ "${NEED_BUILD}" -eq 0 ]]; then
+      ROLLBACK_STATUS="Dienst antwortet nach Neustart nicht (kein neues Binary, kein Rollback-Ziel). Manueller Eingriff nötig!"
+      exit 1
+    fi
 
     if [[ ! -e "${CURRENT_GOOD_LINK}" ]]; then
       echo "    Kein 'current-good'-Release vorhanden (z.B. Erstinstallation): kein Rollback-Ziel." >&2
@@ -1758,11 +2027,11 @@ elif [[ "${NEED_BUILD}" -eq 1 ]]; then
     PREV_BIN="$(readlink -f "${CURRENT_GOOD_LINK}")"
     if [[ -n "${PREV_BIN}" && "${PREV_BIN}" != "$(readlink -f "${CURRENT_LINK}")" ]]; then
       echo "    Rolle automatisch zurück auf zuletzt gesundes Release: ${PREV_BIN}" >&2
-      ln -sfn "${PREV_BIN}" "${CURRENT_LINK}"
-      systemctl restart oxicloud
-      sleep 3
-      if systemctl is-active --quiet oxicloud && check_health; then
+      sudo -u "${OXICLOUD_USER}" ln -sfn "${PREV_BIN}" "${CURRENT_LINK}"
+      systemctl restart oxicloud || true
+      if wait_healthy; then
         echo "    Rollback erfolgreich, Dienst läuft wieder mit ${PREV_BIN}." >&2
+        echo "    HINWEIS: Die Datenbank-Migrationen dieses Laufs bleiben bestehen (Backup: ${DB_BACKUP_FILE:-siehe /etc/oxicloud/db-backups})." >&2
         ROLLBACK_STATUS="Automatisches Rollback auf ${PREV_BIN} (current-good) erfolgreich."
       else
         echo "    ACHTUNG: Auch das zuletzt gesunde Release startet jetzt nicht mehr sauber. Manueller Eingriff nötig!" >&2
@@ -1812,10 +2081,11 @@ echo " Base-URL:          $( [[ -n "${ENV_OVERRIDE_BASE_URL}" ]] && echo "${ENV_
 echo " Node.js:           $( [[ -n "${NODE_VERSION_PIN}" ]] && echo "gepinnt auf ${NODE_VERSION_PIN}.x" || echo "automatisch neueste LTS (${LATEST_LTS_MAJOR}.x)" )"
 echo " Rust:              $( [[ -n "${RUST_VERSION_PIN}" ]] && echo "gepinnt auf ${RUST_VERSION_PIN}" || echo "automatisch neueste stable (${NEW_RUST_VERSION})" )"
 echo " Datenbank:         ${DB_NAME} (User: ${DB_USER})"
-echo " DB-Passwort:       ${DB_PASS}"
+# Fix (1.27/1): Passwort nicht mehr ausgeben (landete im Install-Log).
+echo " DB-Passwort:       gespeichert in ${DB_PASS_FILE} (nur root)"
 echo " Auto-Repair Migrationen: $( [[ "${AUTO_REPAIR_MODIFIED_MIGRATIONS}" == "true" ]] && echo "aktiviert" || echo "deaktiviert (Standard)" )"
 echo ""
-echo " (Das Passwort bleibt bei erneuter Ausführung unverändert, gespeichert in ${DB_PASS_FILE})"
+echo " (Das Passwort bleibt bei erneuter Ausführung unverändert. Anzeigen: sudo cat ${DB_PASS_FILE})"
 echo " Service-Status:    systemctl status oxicloud"
 echo " Logs (Service):    journalctl -u oxicloud -f"
 echo " Logs (Installation): ${LOG_FILE}"
@@ -1855,6 +2125,14 @@ if [[ -n "${ENV_LANG_TEMPLATE}" && "${ENV_LANG_TEMPLATE}" != "${ENV_TEMPLATE}" ]
     echo "           ${ENV_LANG_TEMPLATE}"
     echo "         Bis dahin werden neue Variablen mit englischem Text ergänzt."
   fi
+fi
+if [[ "${LOG_HAD_DB_PASSWORD}" -eq 1 ]]; then
+  echo ""
+  echo "SICHERHEIT: Ältere Einträge in ${LOG_FILE}* enthalten das DB-Passwort im"
+  echo "         Klartext (Ausgabe bis Script-Version 1.26). Die Log-Dateien sind jetzt nur"
+  echo "         noch für root lesbar. Empfehlung: Log-Zeilen entfernen und Passwort erneuern:"
+  echo "           sed -Ei '/^ DB-Passwort: +[0-9a-f]{32}\$/d' ${LOG_FILE}; rm -f ${LOG_FILE}.*"
+  echo "           rm ${DB_PASS_FILE} && sudo bash $0   (erzeugt ein neues Passwort)"
 fi
 if [[ -n "${UPDATE_AVAILABLE_VERSION}" ]]; then
   echo ""
