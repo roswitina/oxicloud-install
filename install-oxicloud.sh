@@ -3,12 +3,40 @@
 # Native (non-container) install script for OxiCloud
 # https://github.com/AtalayaLabs/OxiCloud
 #
-# Version:          1.29
+# Version:          1.30
 # Lizenz:           MIT
 # Erstellt am:      2026-07-13 15:59 UTC
-# Zuletzt geändert: 2026-11-30 UTC (Reverse Proxy auf anderem Rechner, Port-Schutz)
+# Zuletzt geändert: 2026-12-08 UTC (Review-Fixes, Zusammenspiel mit oxicloud-envedit)
 #
 # Changelog:
+#   1.30 - Review-Fixes und Zusammenspiel mit dem Web-Editor oxicloud-envedit:
+#          1) SICHERHEIT: Die nft-Fehlerausgabe ging als root nach der festen
+#             Datei /tmp/oxicloud-nft.err. Ein lokaler Benutzer hätte dort einen
+#             Symlink anlegen können (Schreiben als root in eine fremde Datei,
+#             nur durch fs.protected_symlinks abgemildert). Jetzt mktemp.
+#          2) BUGFIX .env-Backups: Vor dem Setzen der verwalteten Werte wurde bei
+#             JEDEM Lauf ein Backup angelegt, auch ohne Änderung. Nach
+#             GENERIC_BACKUP_KEEP (10) ruhigen Läufen war das letzte Backup mit
+#             echtem Unterschied wegrotiert - derselbe Fehler, der in 1.28 bei den
+#             DB-Backups behoben wurde. Die Werte werden jetzt in einer
+#             Arbeitskopie gesetzt; Backup + Schreiben nur, wenn sich etwas ändert.
+#          3) set_env_var(): Gibt es eine Variable nur auskommentiert (#KEY=...),
+#             wird diese Zeile an ihrer Stelle aktiviert (Erklärungstext bleibt
+#             direkt darüber). Bisher kam eine zweite Zeile ans Dateiende, und die
+#             auskommentierte Vorlage stand weiter mitten in der Datei.
+#          4) Hinweis "Storage liegt auf keiner eigenen Partition" prüft jetzt mit
+#             findmnt, ob STORAGE_DIR auf demselben Dateisystem wie / liegt. Bisher
+#             war /mnt fest eingebaut und ein anderer STORAGE_DIR wurde falsch
+#             beurteilt.
+#          5) Zusammenfassung: "URL" zeigt die öffentliche Adresse (OXICLOUD_BASE_URL)
+#             bzw. bei nur lokal lauschendem Dienst 127.0.0.1 - bisher immer die
+#             erste Netzwerk-IP, auch wenn OxiCloud dort gar nicht erreichbar war.
+#          6) Schrittübersicht: kein führendes Komma mehr bei "nur Migration".
+#          7) oxicloud-envedit: Ist der Web-Editor installiert, werden seine
+#             Leserechte (ACL) auf .env und example.env.de nach jedem Lauf
+#             sichergestellt, und die Zusammenfassung zeigt seine Adresse. Der
+#             Editor nutzt dieselbe Sperrdatei (/var/run/oxicloud-install.lock) -
+#             Installer und Editor schreiben die .env nie gleichzeitig.
 #   1.29 - Reverse Proxy (z. B. Nginx Proxy Manager auf einem anderen Rechner):
 #          1) Neue Einstellung REVERSE_PROXY_IPS: setzt OXICLOUD_TRUST_PROXY_CIDR
 #             (echte Client-IPs für Rate-Limits/Konto-Sperren/Logs) und
@@ -399,7 +427,7 @@ set -euo pipefail
 
 # Script-Version (siehe Header-Kommentar oben). Steht bewusst NICHT im
 # Konfigurationsblock, damit install.conf sie nie überschreibt.
-SCRIPT_VERSION="1.29"
+SCRIPT_VERSION="1.30"
 
 ### ---- Configuration (adjust as needed) ------------------------------------
 # Ab 1.28 werden diese Werte beim ersten Lauf nach /etc/oxicloud/install.conf
@@ -813,6 +841,9 @@ cleanup_on_exit() {
       ROLLBACK_STATUS="${ROLLBACK_STATUS} Dienst ist gestoppt!"
     fi
   fi
+
+  # 1.30: Arbeitskopie der .env (enthält das DB-Passwort) nicht liegen lassen.
+  [[ -n "${ENV_WORK_TMP:-}" ]] && rm -f "${ENV_WORK_TMP}"
 
   if [[ "${SWAP_AUTO_CREATED}" -eq 1 ]]; then
     echo "==> Cleanup: entferne vorübergehenden Swap ${SWAP_FILE}..." >&2
@@ -1528,8 +1559,10 @@ if [[ -n "${WRONG_OWNED_STORAGE}" ]]; then
   echo "    Storage enthält falsch gehörende Dateien (z. B. ${WRONG_OWNED_STORAGE}), korrigiere..."
   run chown -R "${OXICLOUD_USER}:${OXICLOUD_USER}" "${STORAGE_DIR}"
 fi
-if ! mountpoint -q "${STORAGE_DIR%/*}" && ! mountpoint -q /mnt; then
-  echo "    Hinweis: ${STORAGE_DIR} liegt auf keiner eigenen Platte/Partition (gleiche Platte wie das OS)."
+# Fix (1.30): per findmnt statt fest eingebautem /mnt.
+STORAGE_FS="$(findmnt -n -o TARGET -T "${STORAGE_DIR}" 2>/dev/null || true)"
+if [[ -n "${STORAGE_FS}" && "${STORAGE_FS}" == "$(findmnt -n -o TARGET -T / 2>/dev/null || echo /)" ]]; then
+  echo "    Hinweis: ${STORAGE_DIR} liegt auf keiner eigenen Platte/Partition (gleiches Dateisystem wie /)."
 fi
 
 # .env-Abgleich mit der Vorlage (1.21) und Sprachwahl (1.22).
@@ -1838,6 +1871,10 @@ fi
 # ganze Script ab. Jetzt awk; Schlüssel und Wert kommen über die Umgebung
 # (ENVIRON), so dass keinerlei Zeichen im Wert eine Sonderbedeutung hat.
 # Inhalt per "cat >" zurückschreiben, damit Rechte/Besitzer erhalten bleiben.
+# Fix (1.30): Gibt es die Variable nur auskommentiert ("#KEY=" oder "# KEY="),
+# wird die ERSTE solche Zeile an ihrer Stelle aktiviert, statt eine zweite
+# Zeile ans Dateiende zu hängen. Eingerückte Beispiele im Erklärungstext
+# ("#   KEY=...") bleiben unberührt. Die Datei wird dafür zweimal gelesen.
 set_env_var() {
   local key="$1" value="$2" file="$3" tmp
   if [[ "${DRY_RUN}" == "true" ]]; then
@@ -1849,28 +1886,42 @@ set_env_var() {
   fi
   tmp="$(mktemp)"
   SEV_KEY="${key}" SEV_VALUE="${value}" awk '
-    BEGIN { k = ENVIRON["SEV_KEY"]; v = ENVIRON["SEV_VALUE"]; n = length(k) + 1; found = 0 }
+    BEGIN { k = ENVIRON["SEV_KEY"]; v = ENVIRON["SEV_VALUE"]; n = length(k) + 1; found = 0; done = 0 }
+    function commented(line,   t) {
+      t = line
+      if (t !~ /^#/) return 0
+      sub(/^# ?/, "", t)
+      return substr(t, 1, n) == k "="
+    }
+    FNR == NR { if (substr($0, 1, n) == k "=") active = 1; next }
     substr($0, 1, n) == k "=" { print k "=" v; found = 1; next }
+    !active && !done && commented($0) { print k "=" v; found = 1; done = 1; next }
     { print }
     END { if (!found) print k "=" v }
-  ' "${file}" > "${tmp}"
+  ' "${file}" "${file}" > "${tmp}"
   cat "${tmp}" > "${file}"
   rm -f "${tmp}"
 }
 
+# Fix (1.30): Die verwalteten Werte werden in einer Arbeitskopie gesetzt.
+# Backup und Schreiben nur, wenn sich dadurch wirklich etwas ändert - bisher
+# entstand bei jedem Lauf ein Backup, und echte Stände rotierten weg.
+ENV_WORK="${CONFIG_DIR}/.env"
 if [[ "${DRY_RUN}" != "true" ]]; then
-  backup_file "${CONFIG_DIR}/.env"
+  ENV_WORK="$(mktemp)"      # 600, enthält das DB-Passwort
+  ENV_WORK_TMP="${ENV_WORK}"
+  cat "${CONFIG_DIR}/.env" > "${ENV_WORK}"
 fi
-set_env_var "OXICLOUD_DB_CONNECTION_STRING" "${DATABASE_URL}" "${CONFIG_DIR}/.env"
-set_env_var "DATABASE_URL" "${DATABASE_URL}" "${CONFIG_DIR}/.env"
-set_env_var "OXICLOUD_STORAGE_PATH" "${STORAGE_DIR}" "${CONFIG_DIR}/.env"
+set_env_var "OXICLOUD_DB_CONNECTION_STRING" "${DATABASE_URL}" "${ENV_WORK}"
+set_env_var "DATABASE_URL" "${DATABASE_URL}" "${ENV_WORK}"
+set_env_var "OXICLOUD_STORAGE_PATH" "${STORAGE_DIR}" "${ENV_WORK}"
 # 1.28: relativ zum Arbeitsverzeichnis = aktives Release-Verzeichnis, damit
 # immer das zur Binary passende Frontend ausgeliefert wird. (OxiCloud sucht
 # zuerst <Elternverzeichnis>/static-dist, hier also ./static-dist.)
-set_env_var "OXICLOUD_STATIC_PATH" "./static-dist" "${CONFIG_DIR}/.env"
+set_env_var "OXICLOUD_STATIC_PATH" "./static-dist" "${ENV_WORK}"
 
 if [[ "${ENABLE_PLUGINS}" == "true" ]]; then
-  set_env_var "OXICLOUD_ENABLE_PLUGINS" "true" "${CONFIG_DIR}/.env"
+  set_env_var "OXICLOUD_ENABLE_PLUGINS" "true" "${ENV_WORK}"
   echo "    OXICLOUD_ENABLE_PLUGINS gesetzt auf: true (Cargo-Feature 'plugins' wurde/wird mitgebaut)"
 else
   echo "    Plugins deaktiviert (Standard) - OXICLOUD_ENABLE_PLUGINS unverändert gelassen"
@@ -1889,20 +1940,29 @@ env_get() {
 
 # 1.29: Port kommt aus OXICLOUD_PORT (install.conf) - bisher wurde er nie in
 # die .env geschrieben, eine Änderung wirkte also nur auf den Health-Check.
-set_env_var "OXICLOUD_SERVER_PORT" "${OXICLOUD_PORT}" "${CONFIG_DIR}/.env"
+set_env_var "OXICLOUD_SERVER_PORT" "${OXICLOUD_PORT}" "${ENV_WORK}"
 
 if [[ -n "${ENV_OVERRIDE_SERVER_HOST}" ]]; then
-  set_env_var "OXICLOUD_SERVER_HOST" "${ENV_OVERRIDE_SERVER_HOST}" "${CONFIG_DIR}/.env"
+  set_env_var "OXICLOUD_SERVER_HOST" "${ENV_OVERRIDE_SERVER_HOST}" "${ENV_WORK}"
   echo "    OXICLOUD_SERVER_HOST gesetzt auf: ${ENV_OVERRIDE_SERVER_HOST}"
 fi
 if [[ -n "${ENV_OVERRIDE_BASE_URL}" ]]; then
-  set_env_var "OXICLOUD_BASE_URL" "${ENV_OVERRIDE_BASE_URL}" "${CONFIG_DIR}/.env"
+  set_env_var "OXICLOUD_BASE_URL" "${ENV_OVERRIDE_BASE_URL}" "${ENV_WORK}"
   echo "    OXICLOUD_BASE_URL gesetzt auf: ${ENV_OVERRIDE_BASE_URL}"
 fi
 # 1.29: Reverse Proxy - echte Client-IPs nur von dessen Adresse(n) annehmen.
 if [[ -n "${REVERSE_PROXY_IPS}" ]]; then
-  set_env_var "OXICLOUD_TRUST_PROXY_CIDR" "${PROXY_CIDRS_CSV}" "${CONFIG_DIR}/.env"
+  set_env_var "OXICLOUD_TRUST_PROXY_CIDR" "${PROXY_CIDRS_CSV}" "${ENV_WORK}"
   echo "    OXICLOUD_TRUST_PROXY_CIDR gesetzt auf: ${PROXY_CIDRS_CSV}"
+fi
+if [[ "${DRY_RUN}" != "true" ]]; then
+  if ! cmp -s "${ENV_WORK}" "${CONFIG_DIR}/.env"; then
+    backup_file "${CONFIG_DIR}/.env"
+    cat "${ENV_WORK}" > "${CONFIG_DIR}/.env"   # gleiche Datei (Inode): Rechte/ACL bleiben
+    echo "    Verwaltete Werte in der .env aktualisiert."
+  fi
+  rm -f "${ENV_WORK}"
+  ENV_WORK_TMP=""
 fi
 
 # ---- Erreichbarkeit prüfen (1.29: anhand der WIRKSAMEN .env-Werte) ---------
@@ -1962,6 +2022,7 @@ if [[ -n "${REVERSE_PROXY_IPS}" && "${RESTRICT_PORT_TO_PROXY}" == "true" && "${L
     fi
   fi
   GUARD_NEW="$(mktemp)"
+  NFT_ERR="$(mktemp)"   # Fix (1.30): statt fester Datei /tmp/oxicloud-nft.err
   {
     echo "# Von install-oxicloud.sh verwaltet - Änderungen über REVERSE_PROXY_IPS in ${INSTALL_CONF}."
     echo "# Port ${OXICLOUD_PORT}/tcp nur für: lokal + ${REVERSE_PROXY_IPS}"
@@ -1981,8 +2042,8 @@ if [[ -n "${REVERSE_PROXY_IPS}" && "${RESTRICT_PORT_TO_PROXY}" == "true" && "${L
     echo "    [DRY_RUN] würde Port-Schutz einrichten (Port ${OXICLOUD_PORT} nur für ${REVERSE_PROXY_IPS}):"
     sed 's/^/      /' "${GUARD_NEW}"
     PORT_GUARD_STATE="[DRY_RUN]"
-  elif ! nft -c -f "${GUARD_NEW}" 2>/tmp/oxicloud-nft.err; then
-    echo "    WARNUNG: Port-Schutz konnte nicht geprüft/geladen werden ($(head -1 /tmp/oxicloud-nft.err))." >&2
+  elif ! nft -c -f "${GUARD_NEW}" 2>"${NFT_ERR}"; then
+    echo "    WARNUNG: Port-Schutz konnte nicht geprüft/geladen werden ($(head -1 "${NFT_ERR}"))." >&2
     echo "    Port ${OXICLOUD_PORT} bleibt ungeschützt - bitte selbst per Firewall auf den Proxy beschränken." >&2
     PORT_GUARD_STATE="FEHLER"
   else
@@ -2015,7 +2076,7 @@ EOF
     systemctl restart oxicloud-port-guard.service   # lädt die Regeln (neu)
     PORT_GUARD_STATE="aktiv (Port ${OXICLOUD_PORT} nur für ${REVERSE_PROXY_IPS})"
   fi
-  rm -f "${GUARD_NEW}" /tmp/oxicloud-nft.err
+  rm -f "${GUARD_NEW}" "${NFT_ERR}"
 elif [[ -f "${PORT_GUARD_UNIT}" ]]; then
   # Proxy-Beschränkung wurde abgeschaltet -> Regeln entfernen.
   if [[ "${DRY_RUN}" == "true" ]]; then
@@ -2032,6 +2093,13 @@ fi
 if [[ "${DRY_RUN}" != "true" ]]; then
   chown root:"${OXICLOUD_USER}" "${CONFIG_DIR}/.env"
   chmod 640 "${CONFIG_DIR}/.env"
+  # 1.30: Web-Editor oxicloud-envedit - Leserecht nur auf diese Dateien.
+  if id -u oxicloud-envedit &>/dev/null && command -v setfacl &>/dev/null; then
+    setfacl -m u:oxicloud-envedit:x "${CONFIG_DIR}" 2>/dev/null || true
+    for acl_file in "${CONFIG_DIR}/.env" "${ENV_TEMPLATE_DIR}/example.env.de"; do
+      [[ -f "${acl_file}" ]] && { setfacl -m u:oxicloud-envedit:r "${acl_file}" 2>/dev/null || true; }
+    done
+  fi
 fi
 ENV_EFFECTIVE_CHANGED=0
 if [[ "${DRY_RUN}" != "true" && -n "${ENV_EFFECTIVE_BEFORE}" \
@@ -2366,7 +2434,10 @@ elif [[ "${NEED_DEPLOY}" -eq 1 || "${MIG_PENDING}" -eq 1 ]]; then
   SERVICE_STOPPED_BY_US=0
   RESTARTED=1
   echo "    OxiCloud gestartet (Dienst war $(fmt_dur $(( $(date +%s) - DOWNTIME_START ))) nicht erreichbar)."
-  step_note "$( [[ ${NEED_DEPLOY} -eq 1 ]] && echo "neues Release" )$( [[ ${MIGRATIONS_APPLIED} -eq 1 ]] && echo ", Migration" )"
+  DEPLOY_NOTE=""
+  [[ ${NEED_DEPLOY} -eq 1 ]] && DEPLOY_NOTE="neues Release"
+  [[ ${MIGRATIONS_APPLIED} -eq 1 ]] && DEPLOY_NOTE="${DEPLOY_NOTE:+${DEPLOY_NOTE}, }Migration"
+  step_note "${DEPLOY_NOTE}"
 elif [[ "${UNIT_CHANGED}" -eq 1 || "${ENV_EFFECTIVE_CHANGED}" -eq 1 ]]; then
   if [[ "${UNIT_CHANGED}" -eq 1 ]]; then
     [[ -f "${UNIT_FILE}" ]] && { backup_file "${UNIT_FILE}"; UNIT_PREV_BACKUP="${LAST_BACKUP_PATH}"; }
@@ -2613,7 +2684,17 @@ echo "======================================================================"
 echo " ${RESULT_LINE}"
 echo " (Script-Version ${SCRIPT_VERSION}, Gesamtdauer $(fmt_dur $(( $(date +%s) - RUN_START ))))"
 echo ""
-echo " URL:               http://$(hostname -I | awk '{print $1}'):${OXICLOUD_PORT}"
+# Fix (1.30): öffentliche Adresse bzw. die Adresse, auf der OxiCloud wirklich lauscht.
+if [[ -n "${EFF_BASE_URL}" ]]; then
+  SUMMARY_URL="${EFF_BASE_URL}"
+elif [[ "${LISTEN_SCOPE}" == "local" ]]; then
+  SUMMARY_URL="http://${HEALTH_CHECK_HOST}:${OXICLOUD_PORT} (nur lokal)"
+elif [[ "${LISTEN_SCOPE}" == "ip" ]]; then
+  SUMMARY_URL="http://${HEALTH_CHECK_HOST}:${OXICLOUD_PORT}"
+else
+  SUMMARY_URL="http://$(hostname -I 2>/dev/null | awk '{print $1}'):${OXICLOUD_PORT}"
+fi
+echo " URL:               ${SUMMARY_URL}"
 echo " Aktives Release:   $( [[ -e "${CURRENT_LINK}" ]] && readlink -f "${CURRENT_LINK}" || echo "noch keins")"
 echo " Zuletzt gesund:    $( [[ -e "${CURRENT_GOOD_LINK}" ]] && readlink -f "${CURRENT_GOOD_LINK}" || echo "noch keins")"
 echo " OxiCloud-Version:  $( [[ -z "${OXICLOUD_VERSION_PIN}" ]] && echo "main-Branch (${NEW_REV:0:8})" || echo "${TARGET_REF} (${NEW_REV:0:8})" )"
@@ -2626,6 +2707,12 @@ echo " Öffentliche URL:   ${EFF_BASE_URL:-NICHT GESETZT}"
 echo " Reverse Proxy:     $( [[ -n "${REVERSE_PROXY_IPS}" ]] && echo "${REVERSE_PROXY_IPS} (vertraut: ${PROXY_CIDRS_CSV})" || echo "keiner eingetragen" )"
 echo " Port-Schutz:       ${PORT_GUARD_STATE}"
 echo " Storage-Pfad:      ${STORAGE_DIR}"
+if systemctl is-enabled --quiet oxicloud-envedit.service 2>/dev/null; then
+  ENVEDIT_PORT="$(sed -n 's/.*"listen_port"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' /etc/oxicloud-envedit/config.json 2>/dev/null | head -1)"
+  ENVEDIT_SCHEME="https"
+  grep -qE '"tls"[[:space:]]*:[[:space:]]*false' /etc/oxicloud-envedit/config.json 2>/dev/null && ENVEDIT_SCHEME="http"
+  echo " .env-Editor:       ${ENVEDIT_SCHEME}://$(hostname -I 2>/dev/null | awk '{print $1}'):${ENVEDIT_PORT:-8095} ($(systemctl is-active oxicloud-envedit 2>/dev/null))"
+fi
 echo " Datenbank:         ${DB_NAME} (User: ${DB_USER}; Passwort in ${DB_PASS_FILE}, nur root)"
 echo " DB-Backups:        ${DB_BACKUP_DIR}$( [[ -n "${DB_BACKUP_FILE}" ]] && echo " (neu: $(basename "${DB_BACKUP_FILE}"))")"
 echo " Rust:              ${NEW_RUST_VERSION}$( [[ -n "${RUST_VERSION_PIN}" ]] && echo " (gepinnt)")"
