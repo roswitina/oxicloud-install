@@ -3,12 +3,18 @@
 # Native (non-container) install script for OxiCloud
 # https://github.com/AtalayaLabs/OxiCloud
 #
-# Version:          1.30
+# Version:          1.31
 # Lizenz:           MIT
 # Erstellt am:      2026-07-13 15:59 UTC
 # Zuletzt geändert: 2026-12-08 UTC (Review-Fixes, Zusammenspiel mit oxicloud-envedit)
 #
 # Changelog:
+#   1.31 - oxicloud-envedit: Leserecht (ACL) auch auf die englische Vorlage
+#          ${OXICLOUD_HOME}/example.env (plus Durchgangsrecht auf ${OXICLOUD_HOME}).
+#          OXICLOUD_HOME ist nur für den Dienstbenutzer zugänglich, und git
+#          ersetzt die Datei bei jedem Upstream-Update durch eine neue - deshalb
+#          wird das Recht bei jedem Lauf nach dem Abgleich neu gesetzt. Nur diese
+#          eine Datei wird lesbar, nicht der übrige Quellcode.
 #   1.30 - Review-Fixes und Zusammenspiel mit dem Web-Editor oxicloud-envedit:
 #          1) SICHERHEIT: Die nft-Fehlerausgabe ging als root nach der festen
 #             Datei /tmp/oxicloud-nft.err. Ein lokaler Benutzer hätte dort einen
@@ -427,7 +433,7 @@ set -euo pipefail
 
 # Script-Version (siehe Header-Kommentar oben). Steht bewusst NICHT im
 # Konfigurationsblock, damit install.conf sie nie überschreibt.
-SCRIPT_VERSION="1.30"
+SCRIPT_VERSION="1.31"
 
 ### ---- Configuration (adjust as needed) ------------------------------------
 # Ab 1.28 werden diese Werte beim ersten Lauf nach /etc/oxicloud/install.conf
@@ -2096,7 +2102,9 @@ if [[ "${DRY_RUN}" != "true" ]]; then
   # 1.30: Web-Editor oxicloud-envedit - Leserecht nur auf diese Dateien.
   if id -u oxicloud-envedit &>/dev/null && command -v setfacl &>/dev/null; then
     setfacl -m u:oxicloud-envedit:x "${CONFIG_DIR}" 2>/dev/null || true
-    for acl_file in "${CONFIG_DIR}/.env" "${ENV_TEMPLATE_DIR}/example.env.de"; do
+    # 1.31: auch die englische Vorlage im Repository (git ersetzt sie bei Updates).
+    setfacl -m u:oxicloud-envedit:x "${OXICLOUD_HOME}" 2>/dev/null || true
+    for acl_file in "${CONFIG_DIR}/.env" "${ENV_TEMPLATE_DIR}/example.env.de" "${ENV_TEMPLATE:-}"; do
       [[ -f "${acl_file}" ]] && { setfacl -m u:oxicloud-envedit:r "${acl_file}" 2>/dev/null || true; }
     done
   fi
