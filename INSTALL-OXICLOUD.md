@@ -6,8 +6,11 @@ betreibt — im Gegensatz zum separaten Prebuilt-Tooling
 (`build-package.sh`/`install.sh`/`update.sh`), das auf einer separaten
 Build-Maschine kompiliert und ein fertiges `.tar.gz` verteilt.
 
-Version: 1.26
+Version: 1.31
 Lizenz: MIT
+
+Zum Bearbeiten der `/etc/oxicloud/.env` im Browser gibt es den Web-Editor
+**oxicloud-envedit** mit eigener Anleitung (`oxicloud-envedit.md`).
 
 ---
 
@@ -24,15 +27,20 @@ Lizenz: MIT
 | 1.15 | Health-Check-Skip bei fester `ENV_OVERRIDE_SERVER_HOST`; Health-Check auch bei Erstinstallation; Rollback-Status in Webhook-Meldung; `chown -R` nur bei Bedarf |
 | 1.16 | Optionale Selbstprüfung auf neuere Script-Version gegen GitHub (`CHECK_FOR_UPDATES`) |
 | 1.17 | Selbstheilung bei fehlschlagendem `cargo build --release --locked` (Cargo.lock-Konflikt) |
-| 1.18 | Review-Runde mit 13 Fixes/Verbesserungen, siehe Abschnitt „Neuerungen in 1.18" unten: u. a. abgesicherte `latest`-Release-Ermittlung, vorgezogene Dependency-Verifizierung, optionales `GITHUB_TOKEN`, bedarfsgesteuerter + garantiert aufgeräumter Swapfile, neuer `current-good`-Rollback-Anker, tolerantere Health-Check-Codes, korrigierte ufw-Prüfung, Backup vor destruktivem Directory-Cleanup, sed-Escaping in `set_env_var()`, restriktivere Rechte auf `/etc/oxicloud`, robuste Diskspace-Ermittlung und neuer `DRY_RUN`-Modus |
-| 1.19 | Der Hinweis auf eine neuere Script-Version erscheint zusätzlich im finalen Zusammenfassungsblock statt nur mitten im scrollenden Lauf-Output, siehe Abschnitt „Neuerung in 1.19" unten — bleibt dafür seit dieser Version auch über den Update-Check-Cache hinweg sichtbar |
-| 1.20 | Neuer, standardmäßig deaktivierter Schalter `AUTO_REPAIR_MODIFIED_MIGRATIONS` für den Fall „migration X was previously applied but has been modified" (sqlx-Checksummen-Mismatch bei ungepinntem main-Branch), siehe Abschnitt „Neuerung in 1.20" unten |
-| 1.21 | Bugfix `.env`-Abgleich: Auch auskommentierte, optionale Variablen der Vorlage werden jetzt samt Erklärungstext in eine bestehende `.env` übernommen; Vorlage wird unter `example.env`, `.env.example` und `env.example` gesucht, siehe Abschnitt „Neuerung in 1.21" unten |
-| 1.22 | Neue Einstellung `ENV_LANGUAGE`: `.env` auf Deutsch (oder Englisch) anlegen bzw. einmalig umbauen – mit Prüfung, dass alle eigenen Werte erhalten bleiben; danach werden neue Variablen in der gewählten Sprache ergänzt, siehe Abschnitt „Neuerung in 1.22" unten |
-| 1.23 | Bugfix Update-Hinweis: erscheint nur noch, wenn auf GitHub eine **neuere** Version liegt; nach einem lokalen Script-Update wird sofort neu geprüft statt einen veralteten Stand aus dem Cache zu zeigen, siehe Abschnitt „Fix in 1.23" unten |
-| 1.24 | Ruhigere Läufe ohne Änderungen: virtuelle Pakete (z. B. `postgresql-contrib` unter Debian 13) gelten als vorhanden, kein unnötiges `apt-get` mehr bei jedem Lauf; ausführlicher Ressourcen-Hinweis nur noch, wenn tatsächlich gebaut wird, siehe Abschnitt „Fix in 1.24" unten |
-| 1.25 | Bugfix stiller Abbruch direkt nach dem Preflight-Check (Selbstprüfung auf neuere Script-Version, SIGPIPE bei Scripts über 64 KB); unerwartete Abbrüche werden jetzt mit Zeilennummer gemeldet, siehe Abschnitt „Fix in 1.25" unten |
-| **1.26** | **Zusammenfassung zeigt den Stand der `.env`** („keine Änderungen erforderlich", „N neue Variable(n) ergänzt" …) und weist darauf hin, wenn sich die `example.env` geändert hat und die Übersetzung nachgezogen werden sollte, siehe Abschnitt „Neuerung in 1.26" unten |
+| 1.18 | Review-Runde mit 13 Fixes/Verbesserungen (u. a. `current-good`-Rollback-Anker, konfigurierbare Health-Check-Codes, `DRY_RUN`), siehe „Neuerungen in 1.18“ |
+| 1.19 | Update-Hinweis zusätzlich im Zusammenfassungsblock, siehe „Neuerung in 1.19“ |
+| 1.20 | Schalter `AUTO_REPAIR_MODIFIED_MIGRATIONS` für geänderte, bereits angewendete Migrationen, siehe „Neuerung in 1.20“ |
+| 1.21 | `.env`-Abgleich übernimmt auch auskommentierte, optionale Variablen samt Erklärung, siehe „Neuerung in 1.21“ |
+| 1.22 | Neue Einstellung `ENV_LANGUAGE`: `.env` auf Deutsch oder Englisch, geprüfter Umbau, siehe „Neuerung in 1.22“ |
+| 1.23 | Update-Hinweis nur bei **neuerer** Version auf GitHub, siehe „Fix in 1.23“ |
+| 1.24 | Ruhigere Läufe: virtuelle Pakete erkannt, Ressourcen-Hinweis nur beim Bauen, siehe „Fix in 1.24“ |
+| 1.25 | Bugfix stiller Abbruch nach dem Preflight-Check (SIGPIPE); unerwartete Abbrüche mit Zeilennummer, siehe „Fix in 1.25“ |
+| 1.26 | Zusammenfassung zeigt den Stand der `.env` und weist auf veraltete Übersetzungen hin, siehe „Neuerung in 1.26“ |
+| 1.27 | Security- und Robustheits-Review: DB-Passwort nicht mehr im Log und in Prozesslisten, Dienst darf nur noch in den Storage schreiben, zusätzliche systemd-Härtung, NodeSource ohne `curl \| bash` u. a., siehe „Neuerungen in 1.27“ |
+| 1.28 | **Neuer Ablauf**: Bauen bei laufendem Dienst, Releases als Verzeichnisse (Binary + Frontend), Rollback nach Migration, **Konfigurationsdatei `/etc/oxicloud/install.conf`**, Backups unter `/var/backups/oxicloud`, Fortschrittsanzeige, `runuser` statt `sudo`, siehe „Neuerungen in 1.28“ |
+| 1.29 | Reverse Proxy auf anderem Rechner: `REVERSE_PROXY_IPS` (echte Client-IPs + Port-Schutz per nftables), Erreichbarkeitsprüfung anhand der wirksamen `.env`, Health-Check-Fix, `OXICLOUD_PORT` wirkt jetzt auch in der `.env`, siehe „Neuerungen in 1.29“ |
+| 1.30 | Review-Fixes: sichere Temp-Datei statt `/tmp/oxicloud-nft.err`, `.env`-Backup nur bei echter Änderung, `set_env_var()` aktiviert auskommentierte Zeilen an Ort und Stelle, Mount-Prüfung per `findmnt`, richtige URL in der Zusammenfassung; Zusammenspiel mit oxicloud-envedit, siehe „Neuerungen in 1.30“ |
+| **1.31** | **oxicloud-envedit darf die englische Vorlage lesen** (ACL, wird bei jedem Lauf erneuert), siehe „Neuerung in 1.31“ |
 
 ---
 
@@ -41,8 +49,8 @@ Lizenz: MIT
 Ein einziges Script übernimmt Erstinstallation **und** spätere Updates:
 einfach erneut ausführen. Es ist vollständig idempotent — ein zweiter Lauf
 erkennt selbst, ob sich seit dem letzten Mal etwas geändert hat (neuer
-Commit, neue Rust-Toolchain, geänderte Build-Features), und baut nur dann
-neu.
+Commit, geänderte Build-Features, ausstehende Migrationen), und baut bzw.
+startet nur dann neu.
 
 **Wichtig:** Dieses Script und das separate Prebuilt-Tooling
 (`build-package.sh`/`install.sh`/`update.sh`) schließen sich gegenseitig
@@ -51,6 +59,249 @@ der Server baut sich selbst (dieses Script), oder er bekommt ein fertiges
 Paket von außen (Prebuilt-Tooling), nicht beides gemischt.
 
 ---
+
+## Neuerung in 1.31
+
+### Leserecht für den Web-Editor auf die englische Vorlage
+
+Der Web-Editor **oxicloud-envedit** zeigt zu jeder Beschreibung auf Wunsch
+das englische Original aus `/opt/oxicloud/example.env` und kann die `.env`
+auf Englisch umstellen. `/opt/oxicloud` ist aber nur für den Dienstbenutzer
+`oxicloud` zugänglich. Ist der Editor installiert, setzt das Script deshalb
+bei jedem Lauf nach dem Abgleich zusätzlich:
+
+```
+setfacl -m u:oxicloud-envedit:x /opt/oxicloud
+setfacl -m u:oxicloud-envedit:r /opt/oxicloud/example.env
+```
+
+Lesbar wird nur diese eine Datei, nicht der übrige Quellcode. Weil `git` die
+Datei bei jedem Upstream-Update durch eine neue ersetzt (und die ACL damit
+verloren geht), wird das Recht bei jedem Lauf erneuert. Ohne installierten
+Editor passiert nichts.
+
+---
+
+## Neuerungen in 1.30
+
+Review-Fixes und das Zusammenspiel mit dem Web-Editor oxicloud-envedit.
+
+**1. Sicherheit: keine feste Temp-Datei mehr als root.** Die Fehlerausgabe von
+`nft` ging bisher nach `/tmp/oxicloud-nft.err`. Ein lokaler Benutzer hätte
+dort vorab einen Symlink anlegen können, und das Script hätte als root in die
+verlinkte Datei geschrieben (durch `fs.protected_symlinks` nur abgemildert).
+Jetzt wird eine zufällig benannte Datei per `mktemp` verwendet.
+
+**2. Bugfix `.env`-Backups.** Vor dem Setzen der verwalteten Werte
+(`DATABASE_URL`, Storage-Pfad, Port …) entstand bei **jedem** Lauf ein
+Backup der `.env`, auch wenn sich nichts änderte. Nach `GENERIC_BACKUP_KEEP`
+(10) ruhigen Läufen war das letzte Backup mit einem echten Unterschied
+wegrotiert — derselbe Fehler, der in 1.28 bei den DB-Backups behoben wurde.
+Die Werte werden jetzt in einer Arbeitskopie gesetzt; Backup und Schreiben
+erfolgen nur, wenn sich dadurch wirklich etwas ändert. Bricht das Script
+mittendrin ab, wird die Arbeitskopie (sie enthält das DB-Passwort) vom
+EXIT-Trap gelöscht.
+
+**3. `set_env_var()` aktiviert vorhandene Zeilen an Ort und Stelle.** Stand
+eine Variable nur auskommentiert in der `.env` (`#KEY=…` oder `# KEY=…`),
+hängte das Script bisher eine zweite, aktive Zeile ans Dateiende; die
+auskommentierte Vorlage samt Erklärung stand weiter mitten in der Datei.
+Jetzt wird die erste solche Zeile an ihrer Stelle aktiviert. Eingerückte
+Beispiele im Erklärungstext (`#   KEY=…`) bleiben unberührt.
+
+**4. Hinweis „eigene Partition“ per `findmnt`.** Die Prüfung, ob der
+Storage auf einer eigenen Platte/Partition liegt, hatte `/mnt` fest
+eingebaut; ein anderer `STORAGE_DIR` wurde falsch beurteilt. Jetzt vergleicht
+das Script per `findmnt`, ob `STORAGE_DIR` auf demselben Dateisystem wie `/`
+liegt.
+
+**5. Richtige URL in der Zusammenfassung.** Statt immer
+`http://<erste Netzwerk-IP>:PORT` zeigt die Zeile „URL“ jetzt die
+öffentliche Adresse (`OXICLOUD_BASE_URL`) bzw. bei nur lokal lauschendem
+Dienst `127.0.0.1 (nur lokal)`.
+
+**6. Schrittübersicht** zeigt bei „nur Migration“ kein führendes Komma mehr.
+
+**7. Zusammenspiel mit oxicloud-envedit.** Ist der Editor installiert, stellt
+das Script nach jedem Lauf dessen Leserechte (ACL) auf `.env` und
+`example.env.de` sicher, und die Zusammenfassung zeigt seine Adresse:
+
+```
+ .env-Editor:       https://192.168.1.53:8095 (active)
+```
+
+Editor und Script nutzen dieselbe Sperrdatei
+(`/var/run/oxicloud-install.lock`) — sie schreiben die `.env` nie
+gleichzeitig. Ändert der Editor `ENV_LANGUAGE` in `install.conf`, bleibt die
+Datei root-only (600), sodass das Script sie weiterhin lädt.
+
+---
+
+## Neuerungen in 1.29
+
+### Reverse Proxy auf einem anderen Rechner (z. B. Nginx Proxy Manager)
+
+**1. Neue Einstellung `REVERSE_PROXY_IPS`.** IP-Adresse(n) oder Netze des
+Proxys, durch Leerzeichen getrennt (z. B. `"192.168.1.20"` oder
+`"192.168.1.20 fd00::20"`). Wirkung:
+
+- `OXICLOUD_TRUST_PROXY_CIDR` wird gesetzt: OxiCloud übernimmt die echte
+  Client-IP (`X-Forwarded-For`) nur von diesen Adressen. Ohne das gelten
+  Rate-Limits und Kontosperren für alle Benutzer gemeinsam (alle kommen
+  scheinbar vom Proxy), und im Log stehen keine echten Client-IPs.
+- Mit `RESTRICT_PORT_TO_PROXY=true` (Standard) ist der OxiCloud-Port im Netz
+  **nur** für diese Adressen erreichbar. Dafür legt das Script eine eigene
+  nftables-Tabelle `inet oxicloud_guard` an, die ausschließlich diesen Port
+  betrifft — SSH und andere Firewall-Regeln bleiben unberührt. Die Unit
+  `oxicloud-port-guard.service` lädt sie bei jedem Start vor OxiCloud.
+  Lokale Zugriffe (`lo`) bleiben erlaubt.
+
+Leer = kein Proxy; dann wird nichts davon eingerichtet bzw. ein früher
+eingerichteter Port-Schutz wieder entfernt.
+
+**2. Erreichbarkeit wird anhand der wirksamen `.env` geprüft.** Bisher gab
+es nur bei `ENV_OVERRIDE_SERVER_HOST=0.0.0.0` einen Hinweis — der Standard
+der `example.env` ist aber `0.0.0.0`, der Port war also ohne jede Warnung im
+ganzen Netz offen. Neue Warnungen (auch in der Zusammenfassung):
+
+- Port im ganzen Netz offen, ohne Proxy-Beschränkung
+- `OXICLOUD_BASE_URL` fehlt (Anmeldung über die Domain schlägt fehl)
+- `OXICLOUD_BASE_URL` beginnt hinter dem Proxy mit `http://` (Cookies nicht `Secure`)
+- Proxy auf anderem Rechner, OxiCloud lauscht aber nur auf `127.0.0.1`
+
+**3. Bugfix Health-Check.** Er wurde bei jedem `ENV_OVERRIDE_SERVER_HOST`
+außer `0.0.0.0`/`::` übersprungen — auch bei `127.0.0.1`. Jetzt wird immer
+geprüft, und zwar auf der Adresse, auf der OxiCloud tatsächlich lauscht
+(`0.0.0.0` → `127.0.0.1`, `::` → `[::1]`, feste IP → diese IP).
+
+**4. `OXICLOUD_PORT` wirkt jetzt auch in der `.env`.** Der Wert wird als
+`OXICLOUD_SERVER_PORT` geschrieben; bisher wirkte eine Änderung nur auf den
+Health-Check.
+
+---
+
+## Neuerungen in 1.28
+
+### Neuer Ablauf, Konfigurationsdatei, ruhigere Läufe, Fortschritt
+
+**1. Bauen bei laufendem Dienst.** Gebaut wird jetzt, während der alte Dienst
+unverändert weiterläuft. Erst danach: Dienst stoppen → DB-Backup (nur bei
+ausstehenden Migrationen) → Migration → auf das neue Release umschalten →
+starten → Health-Check. Bisher lief die Migration **vor** dem (oft 20–40
+Minuten langen) Build: Die alte Binary arbeitete so lange auf dem neuen
+Schema, und ein fehlgeschlagener Build hinterließ eine migrierte Datenbank
+mit alter Binary. Der Build braucht keine Datenbank; `DATABASE_URL` ist beim
+Build nur noch ein Platzhalter ohne Passwort.
+
+**2. Releases sind Verzeichnisse.**
+`releases/<commit>[-plugins]-<zeit>/` enthält Binary, Frontend
+(`static-dist`), Themes und Migrationen. Der Dienst läuft aus `current/`
+(WorkingDirectory). Ein Rollback stellt damit Binary **und** passendes
+Frontend wieder her. Beim ersten Lauf mit 1.28 wird ein vorhandener, zum
+Commit passender Build ohne Neukompilieren ins neue Format übernommen.
+
+**3. Rollback nach einer Migration.** OxiCloud verweigert den Start, wenn die
+Datenbank Migrationen enthält, die die Binary nicht kennt — ein reines
+Binary-Rollback hilft dann nicht. Neu: `AUTO_RESTORE_DB_ON_ROLLBACK`
+(Standard `false`). Bei `true` wird die betroffene Datenbank umbenannt (nicht
+gelöscht), das Backup von unmittelbar vor der Migration eingespielt und
+danach auf `current-good` zurückgerollt. Bei `false` gibt das Script die
+genauen Befehle dafür aus.
+
+**4. Konfigurationsdatei `/etc/oxicloud/install.conf`** (root, 600). Sie wird
+beim ersten Lauf aus dem Konfigurationsblock des Scripts erzeugt; danach
+gelten **ihre** Werte. Ein Script-Update ist damit nur noch „Datei
+austauschen“. Neue Einstellungen späterer Versionen ergänzt das Script samt
+Erklärung automatisch. Werte aus einem älteren Script übernehmen:
+
+```bash
+sudo bash install-oxicloud.sh --import-config /pfad/zum/alten/install-oxicloud.sh
+```
+
+Die Datei wird nur geladen, wenn sie root gehört und für niemanden sonst
+beschreibbar ist (sie wird als root eingelesen).
+
+**5. Ruhigere Läufe.** Node-/Rust-Updates und `apt-get update` nur noch, wenn
+ohnehin gebaut wird. Ein neues Rust-Release erzwingt keinen kompletten
+Neubau mehr (`REBUILD_ON_TOOLCHAIN_UPDATE`, Standard `false`). `pg_dump` nur
+noch bei ausstehenden Migrationen — bisher lief es bei jedem Lauf, und nach
+`DB_BACKUP_KEEP` Läufen ohne Änderung war das wichtige Backup vor der letzten
+Migration wegrotiert. Der Storage-Pfad wird nicht mehr bei jedem Lauf per
+`chown -R` durchlaufen. Speicherplatz-Abbruch nur noch bei anstehendem Build.
+
+**6. Fortschrittsanzeige.** Schritte `[n/8]` mit Dauer, Zeitübersicht am Ende,
+Dauer des letzten Laufs bei langen Schritten (`/etc/oxicloud/.phase-times`).
+Im Terminal zeigt der Build eine mitlaufende Zeile (Crates, aktuelles Crate,
+Laufzeit); das Log bleibt vollständig und frei von Steuerzeichen.
+`PROGRESS=auto|on|off`.
+
+**7. Backups unter `/var/backups/oxicloud`** (`BACKUP_DIR`) statt unter
+`/etc/oxicloud` — `/etc` wird oft versioniert (etckeeper) oder mitgesichert.
+Vorhandene Backups werden einmalig verschoben.
+
+**8. Abbruch bei gestopptem Dienst.** Bricht der Lauf ab, nachdem das Script
+den Dienst gestoppt hat, versucht der EXIT-Trap ihn wieder zu starten.
+
+**9. Sonstiges.** `runuser` statt `sudo` (Paket `sudo` wird nicht mehr
+benötigt), Aufrufoptionen `--dry-run` / `--import-config` / `--help`,
+`STORAGE_DIR` ist einstellbar, die Zusammenfassung unterscheidet zwischen
+„aktualisiert“ und „unverändert“.
+
+---
+
+## Neuerungen in 1.27
+
+### Security- und Robustheits-Review
+
+**Sicherheit**
+
+1. Das DB-Passwort steht nicht mehr in der Zusammenfassung und damit nicht
+   mehr im Install-Log. Das Log ist nur noch für root lesbar (600, auch nach
+   logrotate). **Achtung:** Ältere Logs enthalten das Passwort noch — das
+   Script weist beim ersten Lauf darauf hin und nennt die Befehle zum
+   Bereinigen und Erneuern.
+2. Das DB-Passwort taucht nicht mehr in Prozess-Kommandozeilen auf (`ps`,
+   `/proc/*/cmdline`): `CREATE/ALTER ROLE` gehen per stdin an `psql`,
+   `DATABASE_URL` wird für Migration und Build per stdin übergeben.
+3. systemd-Unit: Der Dienst darf nur noch in den Storage-Pfad schreiben
+   (`ReadWritePaths` ohne `OXICLOUD_HOME`). Vorher konnte ein kompromittierter
+   Dienst seine eigene Binary, den Quellcode und die Rust-Toolchain verändern.
+4. Zusätzliche systemd-Härtung (`SERVICE_HARDENING`, Standard `true`). Ändert
+   sich die Unit, wird der Dienst neu gestartet und geprüft; antwortet er
+   danach nicht, wird die vorherige Unit automatisch wiederhergestellt.
+5. NodeSource ohne `curl | bash`: Repository und Signaturschlüssel werden
+   direkt eingerichtet (`signed-by`, apt prüft die Signatur).
+6. Build-Fallback bei veralteter `Cargo.lock` nur noch, wenn cargo wirklich
+   „--locked was passed“ meldet, und ohne `cargo generate-lockfile` (das hob
+   alle Abhängigkeiten ungeprüft auf die neueste Version). Stattdessen
+   ergänzt ein Build ohne `--locked` nur das Fehlende; `Cargo.lock` wird
+   danach zurückgesetzt.
+7. Webhook-Text wird per `jq` korrekt als JSON kodiert; `sqlx-cli` wird mit
+   `--locked` installiert.
+
+**Fehler**
+
+8. `set_env_var()`: Werte mit `#` (z. B. URL mit Fragment) ließen `sed`
+   scheitern. Jetzt `awk`, Schlüssel und Wert kommen über die Umgebung.
+9. „ABBRUCH: unerwarteter Fehler“ erschien fälschlich auch bei gewollten
+   Abbrüchen nach einer fehlgeschlagenen Migration.
+10. RAM wird gerundet (eine 16-GB-Maschine galt bisher als „15 GB“).
+11. Build-Swap: eigene Datei (`/opt/oxicloud-build.swap`) statt `/swapfile`,
+    kein `/etc/fstab`-Eintrag mehr. Vorher konnte ein vorhandener, inaktiver
+    `/swapfile` samt fstab-Eintrag überschrieben und gelöscht werden.
+    Funktioniert jetzt auch auf btrfs; schlägt `swapon` fehl, wird ohne Swap
+    weitergebaut.
+12. Schlägt das Tarball-Backup vor dem Leeren von `OXICLOUD_HOME` fehl, bricht
+    das Script ab, statt trotzdem zu löschen.
+
+---
+
+> **Hinweis zu den folgenden Abschnitten (1.11–1.26):** Sie beschreiben den
+> Stand der jeweiligen Version und bleiben zur Nachvollziehbarkeit erhalten.
+> Einiges ist inzwischen überholt — z. B. liegen Backups seit 1.28 unter
+> `/var/backups/oxicloud`, Einstellungen in `/etc/oxicloud/install.conf`, und
+> `sudo` wird seit 1.28 nicht mehr benötigt. Maßgeblich für den aktuellen
+> Stand sind die Abschnitte ab „Voraussetzungen“ weiter unten.
 
 ## Neuerung in 1.26
 
@@ -504,6 +755,8 @@ oder ohnehin keine neuere Version gefunden wird — die zusätzliche Zeile
 im Abschlussblock erscheint nur, wenn es tatsächlich etwas zu melden gibt.
 
 ---
+
+## Neuerungen in 1.18
 
 Dreizehn Verbesserungen aus einer weiteren Review-Runde — drei davon
 echte Bugfixes, der Rest Härtung und ein neuer Simulationsmodus.
@@ -1075,18 +1328,15 @@ Ein erneuter Lauf von `install-oxicloud.sh` schreibt die Unit ohnehin neu
 ## Voraussetzungen
 
 - Debian/Ubuntu mit systemd
-- root-Zugriff (bzw. `sudo` — wird seit 1.12 falls nötig selbst
-  nachinstalliert, siehe „Fix in 1.12" oben; **auf minimalen LXC-Templates
-  vorher trotzdem sinnvoll, einmal manuell zu prüfen, ob es schon da ist**)
+- root-Zugriff (seit 1.28 wird `sudo` nicht mehr benötigt — das Script nutzt `runuser`)
 - Internetzugang auf dem Zielserver (für `apt`, GitHub, crates.io, npm-Registry, rustup, NodeSource, optional den Webhook-Endpunkt aus `NOTIFY_WEBHOOK_URL`)
-- Ausreichend Ressourcen zum Kompilieren — siehe Abschnitt „Ressourcenbedarf" unten. Fehlt genug RAM **und** steht ein Rebuild an, legt das Script selbst einen temporären Swapfile an (seit 1.18 nur noch bei tatsächlich anstehendem Rebuild, siehe „Neuerungen in 1.18", Punkt 4). Seit 1.13 bricht das Script bei kritisch wenig Diskspace vor dem Build hart ab, statt nur zu warnen.
-- `logrotate` (optional): falls vorhanden, richtet das Script seit 1.13 automatisch eine Rotation für `/var/log/oxicloud-install.log` ein
-- `curl` erreichbar auf `127.0.0.1:${OXICLOUD_PORT}` (für den seit 1.13 vorhandenen, seit 1.18 konfigurierbaren Health-Check nach jedem Rebuild)
-- optional: ein `GITHUB_TOKEN` (seit 1.18), falls häufige automatisierte Läufe ins anonyme GitHub-Rate-Limit laufen könnten
+- Ausreichend Ressourcen zum Kompilieren — siehe „Ressourcenbedarf“ unten. Fehlt genug RAM **und** steht ein Build an, legt das Script selbst einen vorübergehenden Swap an.
+- `logrotate` (optional): falls vorhanden, wird eine Rotation für `/var/log/oxicloud-install.log` eingerichtet
+- `nftables` wird bei Bedarf automatisch installiert (nur für den Port-Schutz aus `REVERSE_PROXY_IPS`)
 
 Wird **auf dem Zielserver selbst** installiert:
-- Rust (via `rustup`, Benutzer-lokal)
-- Node.js (via NodeSource, systemweit)
+- Rust (via `rustup`, im Home des Dienstbenutzers)
+- Node.js (via NodeSource, systemweit; nur zum Bauen des Frontends)
 - PostgreSQL (via `apt`)
 - `sqlx-cli` (für Datenbank-Migrationen)
 
@@ -1095,149 +1345,110 @@ Wird **auf dem Zielserver selbst** installiert:
 ## Aufruf
 
 ```bash
-sudo bash install-oxicloud.sh
+sudo bash install-oxicloud.sh                 # normaler Lauf (Installation oder Update)
+sudo bash install-oxicloud.sh --dry-run       # nur anzeigen, nichts ändern
+sudo bash install-oxicloud.sh --import-config /pfad/zum/alten/install-oxicloud.sh
+                                              # Einstellungen eines älteren Scripts
+                                              # nach /etc/oxicloud/install.conf übernehmen
+sudo bash install-oxicloud.sh --help
 ```
 
-Kein Parameter nötig — alle Einstellungen erfolgen über den
-Konfigurationsblock am Scriptanfang (siehe unten) oder durch erneutes
-Ausführen mit geänderten Werten dort.
-
-**Testlauf ohne echte Änderungen** (neu in 1.18): `DRY_RUN=true` im
-Konfigurationsblock setzen, dann normal ausführen. Alle geplanten
-Schritte werden mit `[DRY_RUN]`-Präfix geloggt, aber nicht ausgeführt
-(siehe „Neuerungen in 1.18", Punkt 13).
+**Script aktualisieren:** einfach die Datei durch die neue Version ersetzen.
+Die Einstellungen liegen seit 1.28 in `/etc/oxicloud/install.conf` und
+bleiben erhalten; neue Einstellungen ergänzt das Script dort automatisch mit
+Standardwert und Erklärung.
 
 ---
 
-## Konfigurationsblock (Kopf des Scripts)
+## Einstellungen: `/etc/oxicloud/install.conf`
+
+Beim ersten Lauf wird `install.conf` aus dem Konfigurationsblock am Anfang
+des Scripts erzeugt (root, 600). **Danach dort ändern** — Änderungen im
+Script selbst wirken nur noch für Einstellungen, die in `install.conf`
+fehlen.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `OXICLOUD_USER` | `oxicloud` | Systemuser, unter dem geklont/gebaut/betrieben wird |
-| `OXICLOUD_HOME` | `/opt/oxicloud` | Git-Working-Copy **und** Installationsort — wird ausschließlich vom Script verwaltet |
-| `OXICLOUD_PORT` | `8086` | Anzeige-URL am Ende **und** Ziel des automatischen Health-Checks nach jedem Rebuild |
+| `OXICLOUD_USER` | `oxicloud` | Systembenutzer, unter dem geklont, gebaut und betrieben wird |
+| `OXICLOUD_HOME` | `/opt/oxicloud` | Git-Arbeitskopie, Releases und Toolchain — wird ausschließlich vom Script verwaltet |
+| `OXICLOUD_PORT` | `8086` | Port von OxiCloud; wird seit 1.29 als `OXICLOUD_SERVER_PORT` in die `.env` geschrieben |
 | `DB_NAME` / `DB_USER` | `oxicloud` | Name von Datenbank und Postgres-Rolle |
-| `REPO_URL` | `https://github.com/AtalayaLabs/OxiCloud.git` | Woher geklont wird — siehe Hinweis im Script zur Doppel-Existenz von `DioCrafts/OxiCloud` und `AtalayaLabs/OxiCloud` |
-| `DRY_RUN` *(neu in 1.18)* | `false` | `true` = keine echten Systemänderungen, alle destruktiven/ändernden Schritte werden nur geloggt |
-| `KEEP_RELEASES` | `5` | Wie viele alte versionierte Binaries behalten werden; `0` = nichts löschen. Das aktive Release **und** `current-good` bleiben davon immer ausgenommen |
-| `NODE_VERSION_PIN` | leer | Leer = immer neueste LTS-Major-Version; sonst z. B. `"22"` |
-| `RUST_VERSION_PIN` | leer | Leer = immer `rustup update stable`; sonst z. B. `"1.82.0"` |
-| `ENV_LANGUAGE` *(neu in 1.22)* | leer | Sprache der Erklärungstexte in der `.env`: `""` = wie bisher, `"de"` = Deutsch (Vorlage `ENV_TEMPLATE_DIR/example.env.de`), `"en"` = Englisch. Baut eine bestehende `.env` einmalig geprüft um, siehe „Neuerung in 1.22" |
-| `ENV_TEMPLATE_DIR` *(neu in 1.22)* | `/etc/oxicloud` | Ordner mit übersetzten Vorlagen `example.env.<sprache>` |
-| `ENV_OVERRIDE_SERVER_HOST` | leer | Überschreibt `OXICLOUD_SERVER_HOST` in der `.env`, z. B. `"0.0.0.0"` — mit Firewall-Hinweis bei `0.0.0.0`/`::` (seit 1.18 nur bei aktivem ufw, siehe oben) |
-| `ENV_OVERRIDE_BASE_URL` | leer | Überschreibt `OXICLOUD_BASE_URL` in der `.env`, z. B. `"https://cloud.example.com"` — Sonderzeichen werden seit 1.18 korrekt escaped |
-| `OXICLOUD_VERSION_PIN` | leer | Leer = folgt `main`-Branch; `"latest"` = neuestes GitHub-Release (seit 1.18 robust gegen fehlschlagenden Abruf, siehe oben); `"vX.Y.Z"` = fester Tag. **Empfehlung:** für produktive Instanzen fest pinnen, damit der in 1.20 behandelte Fall (nachträglich geänderte, bereits angewendete Migration) gar nicht erst auftritt |
-| `ENABLE_PLUGINS` | `false` | `true` baut mit Cargo-Feature `plugins` (WASM-Runtime via Extism) und setzt `OXICLOUD_ENABLE_PLUGINS=true` |
-| `NOTIFY_WEBHOOK_URL` | leer | Leer = keine Benachrichtigung; sonst Slack-/Mattermost-kompatible Webhook-URL, die bei jedem fehlgeschlagenen Lauf (Exit-Code ≠ 0) einen POST mit `{"text": "..."}` erhält |
-| `GENERIC_BACKUP_KEEP` | `10` | Wie viele Zeitstempel-Backups **pro Datei** in den jeweiligen `backups/`-Unterordnern behalten werden (`.env`, systemd-Unit, `/etc/fstab`); `0` = keine Bereinigung |
-| `DB_BACKUP_KEEP` | `10` | Wie viele DB-Backups unter `/etc/oxicloud/db-backups` behalten werden; `0` = keine Bereinigung |
-| `AUTO_REPAIR_MODIFIED_MIGRATIONS` *(neu in 1.20)* | `false` | `true` behebt den Fall „migration X was previously applied but has been modified" automatisch (Tracking-Eintrag löschen + Migration erneut ausführen), statt wie im Standardverhalten abzubrechen — siehe „Neuerung in 1.20" |
-| `DISK_ABORT_THRESHOLD_GB` | `5` | Unterhalb dieser freien GB im Ressourcen-Check bricht das Script vor dem Build hart ab (Ermittlung seit 1.18 robust gegen leere Rückgabe) |
-| `HEALTH_RETRIES` | `10` | Wie oft (im 2-Sekunden-Abstand) der Health-Check nach einem Rebuild versucht wird, bevor ein Rollback ausgelöst wird |
-| `HEALTH_CHECK_PATH` *(neu in 1.18)* | `"/"` | Pfad, gegen den der Health-Check läuft |
-| `HEALTH_CHECK_EXPECTED_CODES` *(neu in 1.18)* | `"200 301 302 401"` | Leerzeichen-getrennte Liste akzeptierter HTTP-Statuscodes für den Health-Check |
-| `CHECK_FOR_UPDATES` | `true` | Prüft bei jedem Lauf (gecacht, siehe `UPDATE_CHECK_INTERVAL_HOURS`), ob im GitHub-Repo eine andere Script-Version liegt — rein informativ, `false` deaktiviert den Check komplett |
-| `UPDATE_CHECK_REPO` | `roswitina/oxicloud-install` | GitHub-Repo (`owner/repo`), gegen das die Versionsprüfung läuft |
-| `UPDATE_CHECK_BRANCH` | `main` | Branch, aus dem die Referenzversion gelesen wird |
-| `UPDATE_CHECK_INTERVAL_HOURS` | `24` | Mindestabstand zwischen zwei tatsächlichen GitHub-Abrufen (Cache-Datei) |
-| `GITHUB_TOKEN` *(neu in 1.18)* | leer | Optionales Token, wird als `Authorization: token ...`-Header an alle GitHub-API-Aufrufe angehängt (Update-Check + `OXICLOUD_VERSION_PIN=latest`) — hebt das anonyme Rate-Limit an |
+| `REPO_URL` | `https://github.com/AtalayaLabs/OxiCloud.git` | Woher geklont wird |
+| `STORAGE_DIR` | `/mnt/oxicloud-data/storage` | Ablage der Nutzerdaten (`OXICLOUD_STORAGE_PATH`), am besten eigene Platte/Partition |
+| `DRY_RUN` | `false` | `true` = keine echten Änderungen, nur Logging (alternativ `--dry-run`) |
+| `KEEP_RELEASES` | `5` | Wie viele Release-Verzeichnisse behalten werden; `current` und `current-good` bleiben immer. `0` = nie aufräumen |
+| `NODE_VERSION_PIN` / `RUST_VERSION_PIN` | leer | Leer = jeweils neueste Version; sonst z. B. `"22"` bzw. `"1.82.0"` |
+| `REBUILD_ON_TOOLCHAIN_UPDATE` | `false` | `true` = jedes neue Rust-Release löst einen Neubau aus (Verhalten bis 1.27) |
+| `ENV_LANGUAGE` | `de` | Sprache der Erklärungstexte in der `.env`: `""` = nicht verwalten, `"de"`, `"en"`. Lässt sich auch im Web-Editor umstellen |
+| `ENV_TEMPLATE_DIR` | `/etc/oxicloud` | Ordner mit übersetzten Vorlagen `example.env.<sprache>` |
+| `ENV_OVERRIDE_SERVER_HOST` | leer | Überschreibt `OXICLOUD_SERVER_HOST`: `"0.0.0.0"` = alle Schnittstellen (Proxy auf anderem Rechner), `"127.0.0.1"` = nur lokal |
+| `ENV_OVERRIDE_BASE_URL` | leer | Öffentliche Adresse, z. B. `"https://cloud.example.com"` — hinter einem Proxy **Pflicht** |
+| `REVERSE_PROXY_IPS` | leer | IP(s)/Netze des Reverse Proxys — setzt `OXICLOUD_TRUST_PROXY_CIDR` und beschränkt den Port (siehe 1.29) |
+| `RESTRICT_PORT_TO_PROXY` | `true` | Port per nftables nur für den Proxy (und lokal) öffnen |
+| `OXICLOUD_VERSION_PIN` | leer | Leer = `main`-Branch; `"latest"` = neuestes GitHub-Release; `"vX.Y.Z"` = fester Tag. **Empfehlung:** für produktive Instanzen fest pinnen |
+| `ENABLE_PLUGINS` | `false` | `true` baut mit Cargo-Feature `plugins` und setzt `OXICLOUD_ENABLE_PLUGINS=true` |
+| `NOTIFY_WEBHOOK_URL` | leer | Webhook (Slack/Mattermost-kompatibel), der bei einem fehlgeschlagenen Lauf aufgerufen wird |
+| `GENERIC_BACKUP_KEEP` | `10` | Zeitstempel-Backups **pro Datei** (`.env`, systemd-Unit, `install.conf`); `0` = keine Bereinigung |
+| `BACKUP_DIR` | `/var/backups/oxicloud` | Ablage für DB-Backups (`db/`) und Sicherungen vor dem Klonen (`pre-clone/`), nur root |
+| `DB_BACKUP_KEEP` | `10` | Wie viele DB-Backups (vor jeder Migration) behalten werden |
+| `AUTO_REPAIR_MODIFIED_MIGRATIONS` | `false` | Geänderte, bereits angewendete Migration automatisch neu anwenden (siehe 1.20) |
+| `AUTO_RESTORE_DB_ON_ROLLBACK` | `false` | Nach fehlgeschlagenem Start mit Migration: DB-Backup einspielen und zurückrollen (siehe 1.28) |
+| `DISK_ABORT_THRESHOLD_GB` | `5` | Unter diesem freien Platz wird vor einem Build abgebrochen |
+| `SWAP_SIZE_GB` | `8` | Größe des vorübergehenden Build-Swaps bei wenig RAM |
+| `HEALTH_RETRIES` | `10` | Versuche (je 2 s) für den Health-Check nach einem Neustart |
+| `HEALTH_CHECK_PATH` | `"/"` | Geprüfter Pfad |
+| `HEALTH_CHECK_EXPECTED_CODES` | `"200 301 302 401"` | Akzeptierte HTTP-Codes |
+| `CHECK_FOR_UPDATES` | `true` | Prüft (gecacht) auf eine neuere Script-Version auf GitHub — rein informativ |
+| `UPDATE_CHECK_REPO` / `UPDATE_CHECK_BRANCH` | `roswitina/oxicloud-install` / `main` | Quelle für den Versionsvergleich |
+| `UPDATE_CHECK_INTERVAL_HOURS` | `24` | Mindestabstand zwischen zwei GitHub-Abrufen |
+| `GITHUB_TOKEN` | leer | Optional, hebt das anonyme GitHub-Rate-Limit an |
+| `SERVICE_HARDENING` | `true` | Zusätzliche systemd-Härtung der OxiCloud-Unit; bei Problemen (z. B. unprivilegierter LXC) `false` |
+| `SERVICE_EXTRA_RW_PATHS` | leer | Weitere Pfade, in die der Dienst schreiben darf (z. B. `OXICLOUD_TEMP_DIR`) |
+| `PROGRESS` | `auto` | Fortschrittszeile im Terminal: `auto`, `on`, `off` |
 
-Alle `ENV_OVERRIDE_*`-Variablen greifen nur, wenn nicht leer — leer lassen
-heißt: Standardwert aus `example.env` bleibt unangetastet.
+Alle `ENV_OVERRIDE_*`-Variablen greifen nur, wenn sie nicht leer sind.
 
-Seit 1.14 stehen **alle** anpassbaren Werte gesammelt im
-Konfigurationsblock am Scriptanfang, inklusive der in 1.18 und 1.20 neu
-hinzugekommenen.
+**Vom Script bei jedem Lauf gesetzte `.env`-Werte:** `OXICLOUD_DB_CONNECTION_STRING`,
+`DATABASE_URL`, `OXICLOUD_STORAGE_PATH`, `OXICLOUD_STATIC_PATH`,
+`OXICLOUD_SERVER_PORT` sowie — falls die passende Einstellung gesetzt ist —
+`OXICLOUD_SERVER_HOST`, `OXICLOUD_BASE_URL`, `OXICLOUD_TRUST_PROXY_CIDR` und
+`OXICLOUD_ENABLE_PLUGINS`. Diese Werte dauerhaft nur über `install.conf`
+ändern; der Web-Editor zeigt sie deshalb gesperrt an.
 
 ---
 
 ## Ablauf im Detail
 
-1. **Preflight-Check**: `sudo`, `git`, `curl`, `jq`, `openssl`,
-   `postgresql`, `postgresql-contrib`, `build-essential`, `pkg-config`,
-   `libssl-dev`, `ca-certificates` werden geprüft und fehlende per `apt`
-   nachinstalliert. Seit 1.13 wird außerdem, falls `logrotate` vorhanden
-   ist, automatisch eine Rotation für `/var/log/oxicloud-install.log`
-   eingerichtet, und bei kritisch wenig freiem Diskspace
-   (< `DISK_ABORT_THRESHOLD_GB`) bricht das Script an dieser Stelle
-   bereits hart ab. **Seit 1.18** folgt direkt danach die Verifizierung,
-   dass `git`/`curl`/`jq`/`openssl`/`psql` tatsächlich verfügbar sind —
-   vorher lief dieser Check erst kurz vor dem Build, also nach DB-Backup
-   und Migration (siehe „Neuerungen in 1.18", Punkt 2). Unmittelbar danach
-   läuft der Update-Check (siehe „Neuerung in 1.16"); das Ergebnis wird
-   seit 1.19 in `UPDATE_AVAILABLE_VERSION` gemerkt, damit es am Ende auch
-   in der Zusammenfassung wiederholt werden kann (siehe „Neuerung in
-   1.19").
-2. **Node.js & Rust**: werden installiert bzw. aktualisiert (oder auf die
-   gepinnte Version gebracht, falls `NODE_VERSION_PIN`/`RUST_VERSION_PIN`
-   gesetzt sind). Ein Versionswechsel bei einem der beiden löst automatisch
-   einen Rebuild aus. Die Node.js-LTS-Ermittlung ist seit 1.11 gegen einen
-   stillen Script-Abbruch bei Netzwerkproblemen abgesichert. Direkt danach
-   (seit 1.18) wird zusätzlich verifiziert, dass `node`/`npm`/`cargo`
-   tatsächlich verfügbar sind.
-3. **Systemuser + PostgreSQL-Rolle/Datenbank**: werden angelegt, falls noch
-   nicht vorhanden. `OXICLOUD_HOME` wird bei Bedarf rekursiv auf
-   `oxicloud:oxicloud` zurückgesetzt (Selbstheilung, seit 1.15 nur falls
-   nötig). Seit 1.11 wird das DB-Passwort zusätzlich bei **jedem** Lauf
-   per `ALTER ROLE` durchgesetzt und die Verbindung direkt verifiziert.
-4. **Klonen/Aktualisieren**: `git clone` bei Erstlauf (ist `OXICLOUD_HOME`
-   dabei nicht-leer und noch kein Git-Repo, wird der Inhalt seit 1.18
-   vorher als Tarball gesichert, siehe „Neuerungen in 1.18", Punkt 9);
-   danach, sofern kein `OXICLOUD_VERSION_PIN` gesetzt ist, seit 1.13
-   `git fetch` + `git reset --hard origin/main` statt `git pull origin
-   main`. Lokale, nicht committete Änderungen an getrackten Dateien
-   werden weiterhin vorher als Patch unter `local-changes-backup/`
-   gesichert und dann verworfen.
-5. **`.env` erzeugen/ergänzen**: Bei Erstlauf wird die Vorlage
-   (`example.env`, `.env.example` oder `env.example`) kopiert. Bei bereits
-   bestehender `.env` werden alle **fehlenden** Variablen der Vorlage
-   angehängt — seit 1.21 auch die auskommentierten, optionalen, jeweils
-   mit Erklärungstext (siehe „Neuerung in 1.21") — vorhandene Werte
-   bleiben unverändert. `DATABASE_URL` landet seit 1.11 ebenfalls in der
-   `.env` (statt im systemd-Unit-File). Werte werden seit 1.18 vor dem
-   Einsetzen für `sed` escaped (siehe „Neuerungen in 1.18", Punkt 10).
-   Wird `ENV_OVERRIDE_SERVER_HOST` auf `0.0.0.0`/`::` gesetzt, gibt das
-   Script einen Firewall-Hinweis aus (seit 1.18 nur bei aktivem ufw
-   fälschungssicher formuliert).
-6. **DB-Backup + Migrationen**: Seit 1.13 läuft direkt vor der Migration
-   ein `pg_dump`-Backup nach `/etc/oxicloud/db-backups`; schlägt das
-   Backup fehl, wird die Migration gar nicht erst versucht. Danach läuft
-   `cargo sqlx migrate run` wie bisher bei **jedem** Lauf (idempotent,
-   wendet nur ausstehende Migrationen an). **Seit 1.20:** Meldet sqlx dabei
-   „migration X was previously applied but has been modified" (typisch bei
-   ungepinntem main-Branch, siehe „Neuerung in 1.20"), gibt das Script eine
-   ausführliche Warnung samt Handlungsempfehlung aus und bricht standardmäßig
-   ab; nur bei explizit gesetztem `AUTO_REPAIR_MODIFIED_MIGRATIONS=true`
-   wird der betroffene Tracking-Eintrag automatisch entfernt und die
-   Migration einmal automatisch wiederholt. Jeder andere Migrationsfehler
-   wird weiterhin unverändert durchgereicht.
-7. **Rebuild** (nur falls nötig): Frontend (`npm run build`) und Backend
-   (`cargo build --release --locked`) werden neu gebaut. Steht ein
-   Rebuild an und ist wenig RAM frei, legt das Script vorher **seit
-   1.18 nur in diesem Fall** einen temporären Swapfile an (siehe
-   „Neuerungen in 1.18", Punkt 4), der garantiert über den EXIT-Trap
-   wieder entfernt wird (Punkt 5) — auch bei einem Abbruch mitten im
-   Build. Die entstehende Binary wird nach ihrem Git-Commit-Hash
-   versioniert unter `releases/` abgelegt; der Symlink `current` zeigt
-   danach darauf.
-8. **systemd**: Unit wird (neu) geschrieben (weiterhin ohne `DATABASE_URL`
-   im Klartext), Dienst bei Bedarf neu gestartet.
-9. **Health-Check + automatisches Rollback**: Läuft immer, wenn gerade neu
-   gebaut/gestartet wurde — außer `ENV_OVERRIDE_SERVER_HOST` ist auf eine
-   feste, nicht-lokale Adresse gesetzt, dann wird bewusst übersprungen.
-   Der Check akzeptiert seit 1.18 konfigurierbare Pfade/Statuscodes (siehe
-   „Neuerungen in 1.18", Punkt 7). Antwortet der Dienst fristgerecht,
-   wird `current-good` aktualisiert (neu in 1.18, Punkt 6). Andernfalls
-   wird automatisch auf `current-good` zurückgerollt, sofern es existiert.
-   Bei jedem Fehlschlag des gesamten Laufs (Exit-Code ≠ 0) wird, falls
-   `NOTIFY_WEBHOOK_URL` gesetzt ist, zusätzlich eine Benachrichtigung
-   verschickt, inklusive Rollback-Status im Text.
-10. **Zusammenfassungsblock**: URL, aktives Release, `current-good`,
-    DB-Passwort und weitere Eckdaten des Laufs, seit 1.20 zusätzlich der
-    Status von `AUTO_REPAIR_MODIFIED_MIGRATIONS`. **Seit 1.19** erscheint
-    hier zusätzlich der Update-Hinweis aus Schritt 1 erneut, falls
-    `UPDATE_AVAILABLE_VERSION` gesetzt ist (siehe „Neuerung in 1.19") —
-    vorher stand er nur einmalig weiter oben im scrollenden Output.
+Der Lauf ist in acht Schritte gegliedert, die mit `[n/8]` und Dauer angezeigt
+werden:
+
+1. **Vorbereitung:** Basis-Pakete prüfen und fehlende installieren (virtuelle
+   Pakete wie `postgresql-contrib` gelten als vorhanden), Backup-Ordner
+   anlegen, Hinweis auf eine neuere Script-Version.
+2. **Quellcode:** Systembenutzer anlegen, Klonen bzw. `git fetch` +
+   `reset --hard` (oder Checkout des gepinnten Tags). Lokale Änderungen an
+   getrackten Dateien werden vorher als Patch gesichert. Entscheidung, ob
+   gebaut werden muss (Commit, Features, gepinnte Rust-Version).
+3. **Werkzeuge:** Rust (rustup) und `sqlx-cli`; Node.js nur, wenn gebaut wird.
+4. **Datenbank:** PostgreSQL-Rolle/-Datenbank anlegen, stabiles Passwort
+   durchsetzen (per stdin, nicht in der Prozessliste), Verbindung prüfen.
+5. **Konfiguration:** `.env` anlegen bzw. mit der Vorlage abgleichen (Sprache
+   siehe `ENV_LANGUAGE`), verwaltete Werte setzen (Backup nur bei echter
+   Änderung), Erreichbarkeit prüfen, ggf. Port-Schutz einrichten, Rechte und
+   ACLs setzen, neue Einstellungen in `install.conf` ergänzen.
+6. **Build** (nur bei Änderungen): Frontend und Release-Binary bauen, als
+   eigenes Release-Verzeichnis ablegen. **Der laufende Dienst bleibt dabei
+   unberührt.**
+7. **Bereitstellung:** Dienst stoppen, DB-Backup + Migration (nur falls
+   nötig), `current` umschalten, systemd-Unit schreiben, Dienst starten.
+8. **Prüfung:** Health-Check auf der Adresse, auf der OxiCloud lauscht; bei
+   Fehler automatisches Rollback auf `current-good` (nach einer Migration
+   abhängig von `AUTO_RESTORE_DB_ON_ROLLBACK`); alte Releases aufräumen.
+
+Am Ende folgt die Zusammenfassung mit URL, aktivem und zuletzt gesundem
+Release, Stand der `.env`, Reverse-Proxy- und Port-Schutz-Status, Adresse
+des Web-Editors (falls installiert), Zeitübersicht und allen Hinweisen
+(Netzwerk, Übersetzung, neue Script-Version).
 
 ---
 
@@ -1245,15 +1456,15 @@ hinzugekommenen.
 
 | Was | Mechanismus |
 |---|---|
-| DB-Passwort | Persistiert in `/etc/oxicloud/.db_password` (`chmod 600`), wiederverwendet statt neu generiert — bei jedem Lauf aktiv gegen die Datenbank durchgesetzt (`ALTER ROLE`), nicht nur beim Erstanlegen vorausgesetzt |
-| Bestehende `.env`-Werte | Nur fehlende Variablen werden ergänzt (seit 1.21 auch auskommentierte Optionen samt Erklärung), nichts wird überschrieben; bewusst auskommentierte Variablen gelten als vorhanden |
-| Lokale, nicht committete Änderungen in `OXICLOUD_HOME` | Werden vor jedem Pull/Reset als Patch unter `local-changes-backup/` gesichert (dann verworfen, da das Verzeichnis ausschließlich vom Script verwaltet werden soll) |
-| `.env`, systemd-Unit, `/etc/fstab` | Vor jedem Überschreiben wird eine Zeitstempel-Kopie in einem `backups/`-Unterordner neben der jeweiligen Datei angelegt — begrenzt auf die neuesten `GENERIC_BACKUP_KEEP` Stände pro Datei |
-| Nicht-leeres, noch nicht geklontes `OXICLOUD_HOME` *(neu in 1.18)* | Wird vor dem Leeren als Tarball unter `/etc/oxicloud/pre-clone-backups/` gesichert |
-| Alte Releases | Über `KEEP_RELEASES` gesteuert; die aktive Version **und** `current-good` (neu in 1.18) werden nie automatisch gelöscht |
-| DB-Backups | Unter `/etc/oxicloud/db-backups`, über `DB_BACKUP_KEEP` (Standard 10) gesteuert — dient seit 1.20 zusätzlich als Absicherung für `AUTO_REPAIR_MODIFIED_MIGRATIONS` |
-| Zuletzt gesundes Release *(neu in 1.18)* | Symlink `current-good`, wird nur nach erfolgreichem Health-Check aktualisiert — dient als verlässliches automatisches Rollback-Ziel |
-| sqlx-Migrationshistorie *(neu in 1.20)* | Wird standardmäßig (`AUTO_REPAIR_MODIFIED_MIGRATIONS=false`) nie automatisch verändert — der Checksummen-Schutz von sqlx gegen nachträglich geänderte Migrationen bleibt aktiv, bis ihr bewusst manuell (oder per Opt-in automatisiert) eingreift |
+| Einstellungen | `/etc/oxicloud/install.conf`; neue Einstellungen werden nur ergänzt |
+| DB-Passwort | `/etc/oxicloud/.db_password` (600), wiederverwendet und bei jedem Lauf per `ALTER ROLE` durchgesetzt |
+| Eigene `.env`-Werte | Nur fehlende Variablen werden ergänzt; Sprachumbau nur mit Prüfung, dass kein wirksamer Wert sich ändert |
+| `.env`, systemd-Unit, `install.conf` | Zeitstempel-Backup in `backups/` neben der Datei — nur bei echter Änderung, begrenzt auf `GENERIC_BACKUP_KEEP` |
+| Datenbank | `pg_dump` vor jeder Migration nach `/var/backups/oxicloud/db/`, begrenzt auf `DB_BACKUP_KEEP` |
+| Lokale Änderungen in `OXICLOUD_HOME` | Als Patch unter `local-changes-backup/` gesichert, dann verworfen |
+| Nicht-leeres, noch nicht geklontes `OXICLOUD_HOME` | Tarball unter `/var/backups/oxicloud/pre-clone/`; schlägt er fehl, wird nichts gelöscht |
+| Releases | `KEEP_RELEASES`; `current` und `current-good` werden nie gelöscht |
+| Zuletzt gesundes Release | Symlink `current-good`, nur nach erfolgreichem Health-Check gesetzt |
 
 ---
 
@@ -1261,41 +1472,52 @@ hinzugekommenen.
 
 | Datei/Verzeichnis | Rechte | Enthält |
 |---|---|---|
-| `/etc/oxicloud/` *(seit 1.18 explizit)* | `750`, root | Verzeichnis selbst — verbirgt u. a. Dateinamen der DB-Backups vor anderen lokalen Usern |
-| `/etc/oxicloud/.env` | `640`, `root:oxicloud` | `DATABASE_URL`, `OXICLOUD_DB_CONNECTION_STRING`, weitere `.env`-Werte |
-| `/etc/oxicloud/.db_password` | `600`, root | DB-Passwort im Klartext |
-| `/etc/oxicloud/db-backups/*.sql.gz` | `600`, root | Vollständiger Datenbank-Dump (potenziell sensible Nutzdaten) |
-| `/etc/oxicloud/pre-clone-backups/*.tar.gz` *(neu in 1.18)* | Standard (root-Verzeichnis `750`) | Tarball eines evtl. vorbefüllten `OXICLOUD_HOME` vor dem ersten Klonen |
-| `/etc/systemd/system/oxicloud.service` | `644` (systemd-Standard, für alle lesbar) | Seit 1.11 kein Passwort mehr — vorher enthielt es `DATABASE_URL` im Klartext |
+| `/etc/oxicloud/` | `750`, root | Konfigurationsverzeichnis |
+| `/etc/oxicloud/install.conf` | `600`, root | Einstellungen des Scripts (u. a. `GITHUB_TOKEN`, Webhook-URL); wird nur geladen, wenn root gehört und für niemanden sonst beschreibbar |
+| `/etc/oxicloud/.env` | `640`, `root:oxicloud` | Konfiguration von OxiCloud inkl. DB-Verbindung |
+| `/etc/oxicloud/.db_password` | `600`, root | DB-Passwort |
+| `/etc/oxicloud/port-guard.nft` | `640`, root | nftables-Regeln des Port-Schutzes |
+| `/var/backups/oxicloud/` | `700`, root | DB-Backups (`db/*.sql.gz`) und Sicherungen vor dem Klonen |
+| `/var/log/oxicloud-install.log` | `600`, root | Install-Log (seit 1.27 ohne DB-Passwort) |
+| `/etc/systemd/system/oxicloud.service` | `644` | Unit ohne Passwörter; Dienst darf nur in den Storage schreiben |
+
+Ist **oxicloud-envedit** installiert, erhält dessen Benutzer per POSIX-ACL
+Leserecht auf genau `/etc/oxicloud/.env`, `/etc/oxicloud/example.env.de` und
+`/opt/oxicloud/example.env` (plus Durchgangsrecht auf die beiden
+Verzeichnisse) — nicht auf `install.conf`, `.db_password`, Backups oder
+Nutzerdaten.
 
 ---
 
 ## Versionierte Releases & Rollback
 
-Jede gebaute Binary landet unter `${OXICLOUD_HOME}/releases/oxicloud-<git-hash>`.
-Es gibt zwei Symlinks:
+Seit 1.28 ist jedes Release ein Verzeichnis:
 
-- **`current`** — zeigt immer auf die zuletzt gebaute/aktive Binary.
-- **`current-good`** *(neu in 1.18)* — zeigt auf die Binary, die zuletzt
-  einen Health-Check bestanden hat. Wird ausschließlich nach erfolgreichem
-  Health-Check aktualisiert und dient als verlässliches automatisches
-  Rollback-Ziel — im Unterschied zu vorher, wo schlicht „das zuletzt
-  modifizierte andere Release" gewählt wurde, ohne Garantie, dass dieses
-  selbst je funktioniert hat.
+```
+/opt/oxicloud/releases/<commit>[-plugins]-<zeitstempel>/
+    oxicloud            Binary
+    static-dist/        Frontend
+    resources/themes/   Themes
+    migrations/         Migrationen dieses Stands
+    COMMIT
+```
 
-**Automatisch:** Antwortet der Dienst nach einem Rebuild nicht innerhalb
-von `HEALTH_RETRIES` × 2 Sekunden mit einem der `HEALTH_CHECK_EXPECTED_CODES`
-auf `http://127.0.0.1:${OXICLOUD_PORT}${HEALTH_CHECK_PATH}`, rollt das
-Script selbstständig auf `current-good` zurück und startet den Dienst
-damit neu. Das Script beendet sich in diesem Fall trotzdem mit Exit-Code
-1, damit der Fehlschlag sichtbar bleibt (z. B. für die
-Webhook-Benachrichtigung oder einen Cron-Job-Status).
+- **`current`** zeigt auf das aktive Release (Arbeitsverzeichnis des Dienstes).
+- **`current-good`** zeigt auf das Release, das zuletzt einen Health-Check
+  bestanden hat — das Ziel des automatischen Rollbacks.
 
-**Manuell** (z. B. um gezielt auf ein älteres, nicht das direkt vorherige
-Release zu wechseln):
+**Automatisch:** Antwortet der Dienst nach einem Neustart nicht innerhalb von
+`HEALTH_RETRIES` × 2 Sekunden, rollt das Script auf `current-good` zurück.
+Wurden in diesem Lauf Migrationen angewendet, startet das alte Release mit
+dem neuen Schema nicht; dann entscheidet `AUTO_RESTORE_DB_ON_ROLLBACK`:
+`true` = DB umbenennen, Backup einspielen, zurückrollen; `false` = das
+Script gibt die genauen Befehle aus. Das Script endet in jedem Fall mit
+Exit-Code 1.
+
+**Manuell** auf ein bestimmtes Release wechseln (ohne Migrationen dazwischen):
 
 ```bash
-sudo ln -sfn /opt/oxicloud/releases/oxicloud-<alter-hash> /opt/oxicloud/current
+sudo ln -sfn /opt/oxicloud/releases/<release-verzeichnis> /opt/oxicloud/current
 sudo systemctl restart oxicloud
 ```
 
@@ -1303,22 +1525,20 @@ sudo systemctl restart oxicloud
 
 ## Ressourcenbedarf beim Kompilieren
 
-`cargo build --release` mit LTO ist speicherhungrig. Das Script gibt dazu
-eine Einschätzung aus (empfohlen: 4+ CPU-Kerne, 16+ GB RAM, ~20 GB freier
-Speicher) und legt bei zu wenig RAM **und tatsächlich anstehendem
-Rebuild** (seit 1.18, vorher bei jedem Lauf) automatisch einen 8-GB-Swapfile
-an (`/swapfile`, dauerhaft in `/etc/fstab` eingetragen) — und entfernt ihn
-garantiert wieder vollständig, inklusive `/etc/fstab`-Eintrag, egal ob der
-Lauf erfolgreich war oder vorzeitig abgebrochen ist (seit 1.18 über einen
-EXIT-Trap, siehe „Neuerungen in 1.18", Punkt 5).
+`cargo build --release` mit LTO ist speicherhungrig. Empfohlen: 4+ CPU-Kerne,
+16+ GB RAM, ~20 GB freier Speicher. Am Anfang jedes Laufs steht eine kurze
+Zeile mit CPU/RAM/Speicher; der ausführliche Hinweis kommt nur, wenn
+tatsächlich gebaut wird.
 
-Seit 1.13 gilt zusätzlich: Sinkt der freie Speicherplatz unter
-`DISK_ABORT_THRESHOLD_GB` (Standard 5 GB), bricht das Script **vor** dem
-Build hart ab, statt erst mitten in `cargo build` an voller Platte zu
-scheitern.
+Bei weniger als 16 GB RAM und ohne aktiven Swap legt das Script für den Build
+vorübergehend `SWAP_SIZE_GB` (8) GB Swap an — als eigene Datei
+`/opt/oxicloud-build.swap`, ohne `/etc/fstab`-Eintrag — und entfernt sie
+nach dem Lauf über den EXIT-Trap wieder, auch bei einem Abbruch. Ist dafür
+nicht genug Platz frei oder schlägt `swapon` fehl, wird ohne Swap gebaut.
 
-Falls das automatische Swap-Verhalten nicht gewünscht ist: manuell vorab
-mehr RAM bereitstellen, oder den Swapfile-Block im Script deaktivieren.
+Unter `DISK_ABORT_THRESHOLD_GB` (5) GB freiem Speicher bricht das Script vor
+einem Build ab. Nach dem Build darf man CPU/RAM einer VM wieder
+zurückstellen (Betrieb: ca. 2 CPU / 3 GB RAM).
 
 ---
 
@@ -1326,242 +1546,146 @@ mehr RAM bereitstellen, oder den Swapfile-Block im Script deaktivieren.
 
 Standardmäßig läuft alles auf dem jeweils neuesten Stand:
 - OxiCloud: `main`-Branch (via `git fetch` + `reset --hard origin/main`)
-- Node.js: neueste LTS-Major-Version
-- Rust: `rustup update stable`
+- Node.js: neueste LTS-Major-Version (nur beim Bauen)
+- Rust: `rustup update stable` (nur beim Bauen)
 
-Für reproduzierbare/stabile Deployments können alle drei über
-`OXICLOUD_VERSION_PIN`, `NODE_VERSION_PIN`, `RUST_VERSION_PIN` festgenagelt
-werden. `OXICLOUD_VERSION_PIN="latest"` löst zur Laufzeit gegen das
-neueste GitHub-Release auf (seit 1.18 robust gegen Netzwerkfehler und
-optional mit `GITHUB_TOKEN` gegen Rate-Limits abgesichert). Ein Wechsel
-eines Pins löst automatisch einen Rebuild aus, sobald sich dadurch etwas
-ändert.
+Für reproduzierbare Deployments `OXICLOUD_VERSION_PIN`, `NODE_VERSION_PIN`
+und `RUST_VERSION_PIN` in `install.conf` setzen. Nur beim ungepinnten
+`main`-Branch kann eine bereits angewendete Migration nachträglich geändert
+werden (siehe 1.20) — ein fester Release-Tag vermeidet das.
 
-**Zusätzlicher Grund, `OXICLOUD_VERSION_PIN` zu setzen (seit 1.20):** Nur
-beim ungepinnten `main`-Branch kann eine bereits angewendete Migration von
-Upstream nachträglich geändert werden und den in „Neuerung in 1.20"
-beschriebenen sqlx-Checksummen-Mismatch auslösen. Bei einem festen
-Release-Tag tritt dieser Fall praktisch nicht auf, da Upstream Migrationen
-in bereits veröffentlichten Tags nicht mehr nachträglich anfasst.
+---
+
+## Web-Editor oxicloud-envedit
+
+Für die Bearbeitung der `.env` im Browser gibt es den separaten Web-Editor
+**oxicloud-envedit** (eigene Anleitung: `oxicloud-envedit.md`). Das Script
+arbeitet mit ihm zusammen:
+
+- gemeinsame Sperrdatei `/var/run/oxicloud-install.lock` — Script und Editor
+  schreiben die `.env` nie gleichzeitig;
+- gemeinsamer Backup-Ordner `/etc/oxicloud/backups/` mit derselben
+  Aufbewahrung;
+- der Editor kann `ENV_LANGUAGE` in `install.conf` setzen (Datei bleibt 600,
+  Backup vorher), sodass Script und `.env` dieselbe Sprache verwenden;
+- das Script erneuert bei jedem Lauf die Leserechte des Editors und zeigt
+  seine Adresse in der Zusammenfassung.
 
 ---
 
 ## Logs
 
 ```bash
-journalctl -u oxicloud -f          # Dienst-Logs (laufender Betrieb)
-tail -f /var/log/oxicloud-install.log   # Install-/Update-Läufe des Scripts
+journalctl -u oxicloud -f                  # Dienst-Logs (laufender Betrieb)
+sudo tail -f /var/log/oxicloud-install.log # Install-/Update-Läufe des Scripts
 ```
 
-Jeder Lauf des Scripts hängt zusätzlich an `/var/log/oxicloud-install.log`
-an. Seit 1.13 richtet das Script (sofern `logrotate` verfügbar ist)
-automatisch `/etc/logrotate.d/oxicloud-install` ein (wöchentlich, 8
-Generationen, komprimiert), damit dieses Log bei wiederholten/
-automatisierten Läufen nicht unbegrenzt wächst.
+Das Install-Log ist nur für root lesbar und wird (sofern `logrotate`
+vorhanden ist) wöchentlich rotiert, 8 Generationen, komprimiert.
 
 ---
 
 ## Troubleshooting
 
-**Script endet ohne Meldung direkt nach „Basis-Abhängigkeiten sind vorhanden“:**
-Betrifft 1.23 und 1.24 (siehe „Fix in 1.25“). Auf 1.25 aktualisieren. Als
-Notlösung mit älteren Versionen: im Konfigurationsblock
-`CHECK_FOR_UPDATES=false` setzen.
+**„ABBRUCH: unerwarteter Fehler in Zeile N“:**
+Seit 1.25 meldet das Script unerwartete Abbrüche mit Zeile und Befehl. Diese
+Meldung und das Install-Log weitergeben. Hatte das Script den Dienst schon
+gestoppt, versucht es ihn vor dem Ende wieder zu starten.
 
-**„Für install-oxicloud.sh liegt auf GitHub eine andere Version vor", obwohl die neue Version schon hochgeladen ist:**
-Betrifft Versionen bis 1.22 (Cache des Update-Checks, siehe „Fix in 1.23").
-Ab 1.23 behoben. Wer noch eine ältere Version nutzt, kann den Cache von
-Hand löschen: `rm /etc/oxicloud/.update-check-install-oxicloud`.
-
-**„Umbau der .env auf 'de' abgebrochen – diese Einstellungen wären verändert worden" (neu in 1.22):**
-Die Sicherheitsprüfung hat angeschlagen; die `.env` ist unverändert, das
-Script läuft normal weiter. Die genannten Variablen in der `.env` ansehen
-(z. B. doppelt mit unterschiedlichen Werten oder ungewöhnlich
-geschrieben), bereinigen und das Script erneut ausführen.
-
-**„ENV_LANGUAGE=de, aber …/example.env.de fehlt" (neu in 1.22):**
-Die deutsche Vorlage liegt nicht unter `ENV_TEMPLATE_DIR`. Das Script
-arbeitet dann wie mit `ENV_LANGUAGE=""`. Datei nach
-`/etc/oxicloud/example.env.de` kopieren und erneut ausführen.
-
-**Nach dem Update auf 1.21 ist die `.env` viel länger (neu in 1.21):**
-Gewollt. Beim ersten Lauf werden einmalig alle Variablen der Vorlage
-ergänzt, die bisher fehlten — fast alle auskommentiert und damit ohne
-Wirkung, jeweils mit Erklärung. Sie stehen gesammelt am Ende unter
-„Automatisch ergänzt aus …". Wer zum alten Stand zurück will, findet die
-vorherige Fassung unter `/etc/oxicloud/backups/`. Eine Option aktivieren:
-in `/etc/oxicloud/.env` das `#` vor der Zeile entfernen, Wert anpassen,
-dann `systemctl restart oxicloud`.
-
-**„Keine Vorlage (example.env, .env.example, env.example) gefunden" (neu in 1.21):**
-Im Quellcode unter `/opt/oxicloud` liegt keine Vorlage (z. B. weil
-Upstream die Datei umbenannt hat). Der Lauf bricht deshalb nicht ab, die
-`.env` wird nur nicht abgeglichen. Den Dateinamen im Repository
-nachsehen; falls er anders lautet, in `find_env_template()` ergänzen.
-
-**`error: migration X was previously applied but has been modified` (neu behandelt seit 1.20):**
-Tritt nur auf, wenn `OXICLOUD_VERSION_PIN=""` ist (main-Branch wird
-verfolgt) und Upstream eine bereits bei euch angewendete Migration
-nachträglich geändert hat — kein Bug, sondern der Schutzmechanismus von
-sqlx gegen unbemerkt veränderte Migrationshistorien. Das Script erkennt
-den Fall jetzt und gibt eine Warnung mit der genauen Migrationsversion
-sowie einer Handlungsanleitung aus. Standardmäßig
-(`AUTO_REPAIR_MODIFIED_MIGRATIONS=false`) bricht der Lauf danach ab;
-manuell beheben mit:
+**„install.conf (oder /etc/oxicloud) gehört nicht root oder ist für andere beschreibbar“:**
+Aus Sicherheitsgründen wird die Datei dann nicht geladen. Beheben:
 ```bash
-sudo -u postgres psql -d oxicloud \
-  -c "DELETE FROM _sqlx_migrations WHERE version = <angezeigte Versionsnummer>;"
+chown root:root /etc/oxicloud /etc/oxicloud/install.conf
+chmod 750 /etc/oxicloud; chmod 600 /etc/oxicloud/install.conf
 ```
-und das Script erneut ausführen — vorher aber prüfen, ob die Änderung an
-der Migration tatsächlich nur ein sicherer/idempotenter Rewrite war.
-Alternativ `AUTO_REPAIR_MODIFIED_MIGRATIONS=true` setzen, damit das Script
-das künftig automatisch erledigt (siehe „Neuerung in 1.20" oben zu den
-Voraussetzungen, unter denen das sinnvoll ist). Langfristig empfiehlt sich
-in jedem Fall, `OXICLOUD_VERSION_PIN` auf einen festen Release-Tag zu
-setzen, damit der Fall gar nicht erst auftritt.
 
-**`./install-oxicloud.sh: line N: sudo: command not found` (behoben seit 1.12):**
-Trat vor allem in minimalen LXC-Containern auf (z. B. offizielle
-Proxmox-Debian-Templates), die `sudo` standardmäßig nicht mitbringen — im
-Gegensatz zu vollwertigen VMs/Images. Seit Version 1.12 installiert der
-Preflight-Check `sudo` automatisch mit, falls es fehlt. Bei einer älteren
-Script-Version: `apt-get install -y sudo` manuell ausführen und das
-Script erneut starten — dank Idempotenz setzt es sauber dort fort, wo es
-abgebrochen war.
+**Änderung im Konfigurationsblock des Scripts wirkt nicht:**
+Seit 1.28 gelten die Werte aus `/etc/oxicloud/install.conf`. Dort ändern —
+oder Werte eines älteren Scripts mit `--import-config` übernehmen.
 
-**`error: cannot update the lock file ... because --locked was passed` (behoben seit 1.17):**
-Die eingecheckte `Cargo.lock` passt nicht mehr zur `Cargo.toml` — meist,
-weil Upstream im main-Branch eine Abhängigkeit geändert/hinzugefügt hat,
-ohne die Lockfile neu zu committen. Seit Version 1.17 fängt das Script
-das selbst ab: erzeugt bei diesem Fehler einmalig eine neue Lockfile
-(`cargo generate-lockfile`) und wiederholt den Build genau einmal. Bei
-einer älteren Script-Version manuell:
-`cd /opt/oxicloud && sudo -u oxicloud bash -c "source .cargo/env && cargo generate-lockfile"`,
-danach das Script erneut ausführen.
+**Netzwerk-Warnungen am Ende („Port … ist im Netz für JEDEN erreichbar“, „OXICLOUD_BASE_URL ist nicht gesetzt“):**
+Siehe „Neuerungen in 1.29“: Hinter einem Reverse Proxy `REVERSE_PROXY_IPS`
+und `ENV_OVERRIDE_BASE_URL="https://…"` setzen; läuft der Proxy auf einem
+anderen Rechner, zusätzlich `ENV_OVERRIDE_SERVER_HOST="0.0.0.0"`.
 
-**„Konnte neuestes GitHub-Release nicht ermitteln" bei `OXICLOUD_VERSION_PIN=latest` (Fehlermeldung jetzt erreichbar seit 1.18):**
-Vor 1.18 hätte ein fehlschlagender GitHub-Abruf an dieser Stelle das
-gesamte Script durch einen `set -e`-Fallstrick still beendet, ohne dass
-diese Meldung je erschienen wäre. Seit 1.18 wird der Fehler korrekt
-abgefangen und ausgegeben. Ursache meist: kein Internet, GitHub nicht
-erreichbar, oder das anonyme Rate-Limit ist erreicht — in letzterem Fall
-hilft, `GITHUB_TOKEN` im Konfigurationsblock zu setzen.
+**„Port-Schutz konnte nicht geprüft/geladen werden“:**
+nftables-Regel ungültig oder `nft` nicht nutzbar (z. B. eingeschränkter
+Container). Der Port bleibt dann ungeschützt — selbst per Firewall auf den
+Proxy beschränken oder `RESTRICT_PORT_TO_PROXY=false` setzen.
 
-**Update-Hinweis erscheint zweimal im Output (kein Fehler, seit 1.19 beabsichtigt):**
-Findet der Update-Check eine neuere Version, erscheint der Hinweis
-inzwischen bewusst **zweimal** — einmal direkt nach dem Preflight-Check
-(wie schon seit 1.16) und ein zweites Mal am Ende im Zusammenfassungsblock
-(neu in 1.19, siehe „Neuerung in 1.19"). Das ist kein Duplikat-Bug, sondern
-der Grund für die 1.19-Änderung: die erste Ausgabe scrollt bei einem
-längeren Lauf schnell aus dem Sichtbereich, die zweite im Abschlussblock
-soll sie zuverlässig sichtbar halten.
+**Dienst startet nach Änderung der Unit nicht (Härtung):**
+Das Script stellt die vorherige Unit automatisch wieder her und meldet das.
+Ursache meist die Härtung in einem unprivilegierten LXC-Container:
+`SERVICE_HARDENING=false` in `install.conf`, oder fehlende Schreibpfade in
+`SERVICE_EXTRA_RW_PATHS` eintragen.
 
-**Build bricht mit `signal: 9, SIGKILL` ab:**
-Fast immer OOM (zu wenig RAM). Das Script versucht das per Auto-Swapfile
-abzufangen (seit 1.18 nur, wenn tatsächlich ein Rebuild ansteht), aber
-bei sehr kleinen VMs (z. B. 1–2 GB RAM) kann selbst das nicht reichen —
-mehr RAM bereitstellen oder auf das Prebuilt-Tooling umsteigen (Build auf
-einer stärkeren separaten Maschine).
+**„SICHERHEIT: Ältere Einträge in /var/log/oxicloud-install.log enthalten das DB-Passwort“:**
+Betrifft Logs bis Version 1.26. Die im Hinweis genannten Befehle ausführen
+(Zeilen entfernen, alte Logs löschen, `.db_password` löschen und das Script
+erneut ausführen — es erzeugt dann ein neues Passwort).
 
-**Script bricht mit „Nur noch ca. X GB frei ... Breche vor dem Build ab" ab:**
-Kein Fehler, sondern beabsichtigt: weniger als `DISK_ABORT_THRESHOLD_GB`
-(Standard 5 GB) frei unter `${OXICLOUD_HOME%/*}`. Zuerst Speicherplatz
-freigeben — Kandidaten laut Fehlermeldung: alte Releases unter
-`releases/` (über `KEEP_RELEASES` steuerbar), alte DB-Backups unter
-`/etc/oxicloud/db-backups` (über `DB_BACKUP_KEEP` steuerbar),
-`apt-get clean` — dann erneut ausführen.
+**„Umbau der .env auf 'de' abgebrochen – diese Einstellungen wären verändert worden“:**
+Die Sicherheitsprüfung hat angeschlagen; die `.env` bleibt unverändert. Die
+genannten Variablen ansehen (z. B. doppelt mit unterschiedlichen Werten),
+bereinigen und erneut ausführen.
 
-**„Dienst antwortet nach 10 Versuchen (je 2s) nicht ... Rolle automatisch zurück auf zuletzt gesundes Release":**
-Der Health-Check nach einem Rebuild ist fehlgeschlagen, das Script hat
-automatisch auf `current-good` zurückgerollt (siehe „Versionierte
-Releases & Rollback" oben). Ursache im **neuen** Release liegt meist an
-einem Laufzeitfehler oder einer fehlgeschlagenen Migration — dazu die
-mitausgegebenen letzten 50 Zeilen aus `journalctl -u oxicloud` prüfen,
-bzw. erneut per `journalctl -u oxicloud -n 100 --no-pager` nachsehen.
-Erst nach Behebung der Ursache erneut versuchen; bis dahin läuft der
-Dienst stabil mit dem zurückgerollten Release weiter.
+**„ENV_LANGUAGE=de, aber …/example.env.de fehlt“:**
+Die deutsche Vorlage nach `/etc/oxicloud/example.env.de` kopieren. Eine
+vollständige Übersetzung liegt dem Web-Editor bei; mit ihm lassen sich
+Übersetzungen auch pflegen.
 
-**„Kein 'current-good'-Release vorhanden ... kein Rollback-Ziel" (Meldung angepasst seit 1.18):**
-Es gibt noch kein Release, das je einen Health-Check bestanden hat — z. B.
-bei der Erstinstallation. In diesem Fall ist manueller Eingriff nötig,
-`systemctl status oxicloud` und `journalctl -u oxicloud -n 100 --no-pager`
+**Hinweis „… ist in example.env.de noch nicht übersetzt“:**
+Upstream hat neue Variablen hinzugefügt. Entweder die Vorlage nachziehen
+oder im Web-Editor „Restliche online übersetzen“ verwenden — die
+Übersetzungen landen dann auch in `example.env.de`.
+
+**`error: migration X was previously applied but has been modified`:**
+Siehe „Neuerung in 1.20“. Manuell beheben (nach Prüfung der Änderung):
+```bash
+runuser -u postgres -- psql -d oxicloud -c "DELETE FROM _sqlx_migrations WHERE version = <Version>;"
+```
+Langfristig `OXICLOUD_VERSION_PIN` auf einen festen Release-Tag setzen.
+
+**Health-Check nach einer Migration fehlgeschlagen, kein automatisches Rollback:**
+Mit `AUTO_RESTORE_DB_ON_ROLLBACK=false` (Standard) gibt das Script die
+genauen Befehle aus (DB umbenennen, Backup aus `/var/backups/oxicloud/db/`
+einspielen, `current` auf `current-good`). Erst `journalctl -u oxicloud -n 100`
 prüfen.
 
-**„Überspringe automatischen Health-Check: ENV_OVERRIDE_SERVER_HOST ist auf ... gesetzt":**
-Kein Fehler: `ENV_OVERRIDE_SERVER_HOST` ist auf eine feste, nicht-lokale
-Adresse gesetzt (nicht leer, nicht `0.0.0.0`/`::`), der Dienst lauscht dort
-also nicht auf `127.0.0.1`. Der Check würde in diesem Fall immer
-fälschlich fehlschlagen, deshalb wird er bewusst übersprungen. Bitte
-manuell prüfen: `systemctl status oxicloud` und ggf. `curl` direkt gegen
-die konfigurierte Adresse.
+**Build bricht mit `signal: 9, SIGKILL` ab:**
+Fast immer zu wenig RAM. Mehr RAM bereitstellen, `SWAP_SIZE_GB` erhöhen
+oder auf einer stärkeren Maschine bauen (Prebuilt-Tooling).
 
-**„ACHTUNG: Auch das zuletzt gesunde Release startet jetzt nicht mehr sauber. Manueller Eingriff nötig!":**
-Sowohl das neue als auch das automatisch zurückgerollte `current-good`-
-Release starten nicht sauber — deutet meist auf ein externes Problem hin,
-das nicht am Release selbst liegt (z. B. PostgreSQL down, `.env`
-fehlerhaft, Port bereits belegt). `systemctl status oxicloud` und
-`journalctl -u oxicloud -n 100 --no-pager` prüfen, Ursache beheben, dann
-manuell `systemctl restart oxicloud`.
+**„Nur noch ca. X GB frei … Breche vor dem Build ab“:**
+Platz freigeben — alte Releases unter `/opt/oxicloud/releases`
+(`KEEP_RELEASES`), alte DB-Backups unter `/var/backups/oxicloud/db`
+(`DB_BACKUP_KEEP`), `apt-get clean` — und erneut ausführen.
 
-**Kein DB-Backup gefunden, obwohl ein Lauf durchgelaufen ist:**
-Backups landen unter `/etc/oxicloud/db-backups/${DB_NAME}-<timestamp>.sql.gz`.
-Prüfen, ob genug Diskspace für `pg_dump` vorhanden war — schlägt das
-Backup fehl, bricht das Script bewusst **vor** der Migration ab, es gäbe
-also ohnehin keinen weitergehenden Lauf ohne Backup.
+**„Ein anderer Lauf dieses Scripts ist bereits aktiv“:**
+`flock` auf `/var/run/oxicloud-install.lock`. Dieselbe Sperre nutzt der
+Web-Editor beim Speichern — prüfen, ob gerade ein Lauf oder ein
+Speichervorgang aktiv ist (`ps aux | grep -E 'install-oxicloud|oxicloud-envedit'`).
+
+**„Konnte neuestes GitHub-Release nicht ermitteln“ (bei `OXICLOUD_VERSION_PIN=latest`):**
+Kein Internet, GitHub nicht erreichbar oder Rate-Limit — ggf. `GITHUB_TOKEN`
+setzen.
+
+**„Verbindung zur Datenbank … schlägt fehl“:**
+Meist erlaubt `pg_hba.conf` kein Passwort-Login für `localhost`. Prüfen:
+```bash
+grep -v '^#' /etc/postgresql/*/main/pg_hba.conf
+```
+Auf `scram-sha-256` (oder `md5`) umstellen, dann `systemctl restart postgresql`.
 
 **Webhook-Benachrichtigung kommt nicht an:**
-`NOTIFY_WEBHOOK_URL` muss gesetzt und vom Zielserver aus erreichbar sein
-(ausgehender Zugriff, ggf. Firewall/Proxy). Die Benachrichtigung selbst
-ist bewusst fehlertolerant (`curl ... || true`, 10s Timeout) und wird
-niemals selbst laut fehlschlagen — im Zweifel manuell testen:
+URL vom Server aus erreichbar? Manuell testen:
 ```bash
 curl -fsS -m 10 -X POST -H "Content-Type: application/json" \
-  -d '{"text":"Testnachricht"}' "<eure NOTIFY_WEBHOOK_URL>"
+  -d '{"text":"Testnachricht"}' "<NOTIFY_WEBHOOK_URL>"
 ```
-
-**Firewall-Hinweis erscheint, obwohl ufw inaktiv ist (behoben seit 1.18):**
-Vorher wurde bei `ENV_OVERRIDE_SERVER_HOST=0.0.0.0`/`::` und installiertem,
-aber **inaktivem** ufw fälschlich vor einem angeblich nicht freigegebenen
-Port gewarnt — inaktives ufw blockiert aber ohnehin nichts. Seit 1.18
-prüft das Script zuerst den ufw-Status und gibt bei inaktivem ufw
-stattdessen einen allgemeineren, korrekten Hinweis aus.
-
-**„Ein anderer Lauf dieses Scripts ist bereits aktiv":**
-`flock` auf `/var/run/oxicloud-install.lock` verhindert parallele Läufe
-(z. B. zwei gleichzeitige SSH-Sessions). Prüfen, ob wirklich noch ein Lauf
-aktiv ist (`ps aux | grep install-oxicloud`), sonst Lock-Datei manuell
-entfernen.
-
-**Tag/Referenz aus `OXICLOUD_VERSION_PIN` existiert nicht:**
-Script bricht bewusst hart ab (`git checkout` schlägt fehl) statt
-stillschweigend auf `main` zurückzufallen — Tag-Namen im Repo prüfen.
-
-**Repo-URL unsicher:**
-`DioCrafts/OxiCloud` und `AtalayaLabs/OxiCloud` sind aktuell beide aktiv
-mit identischem Release-Stand. Siehe Kommentar direkt über `REPO_URL` im
-Script — einmal selbst verifizieren, welcher Remote für euch verbindlich
-sein soll.
-
-**„Konnte aktuelle Node.js-Version nicht ermitteln, falle zurück auf Node 24":**
-Normales, beabsichtigtes Verhalten bei Netzwerkproblemen zu nodejs.org.
-Kein Handlungsbedarf, außer eine bestimmte Node-Version wird zwingend
-benötigt (`NODE_VERSION_PIN` setzen).
-
-**„Verbindung zur Datenbank ... schlägt fehl, obwohl Rolle/Datenbank/
-Passwort gerade eben gesetzt wurden":**
-Meist eine `pg_hba.conf`-Authentifizierungsmethode, die kein
-Passwort-Login für `localhost` erlaubt (z. B. `peer` statt `md5`/
-`scram-sha-256`). Prüfen:
-```bash
-cat /etc/postgresql/*/main/pg_hba.conf | grep -v '^#'
-```
-Zeile für `host ... 127.0.0.1/32 ...` bzw. `local` auf `md5` oder
-`scram-sha-256` umstellen, danach `systemctl restart postgresql`.
 
 **Möchte einen Lauf vorab testen, ohne das System zu verändern:**
-`DRY_RUN=true` im Konfigurationsblock setzen (neu in 1.18) und das Script
-normal ausführen — siehe Abschnitt „Aufruf" und „Neuerungen in 1.18",
-Punkt 13.
+`sudo bash install-oxicloud.sh --dry-run`.
 
 ---
 
